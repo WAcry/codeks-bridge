@@ -514,6 +514,28 @@ test("translated HTTP errors preserve capacity classification and Retry-After be
   assert.equal(f.seen.length, 6);
 });
 
+test("untyped Responses stream errors retain their cause and client classification", async (t) => {
+  for (const [type, expected] of [
+    ["invalid_request_error", "invalid_prompt"],
+    ["overloaded_error", "server_is_overloaded"],
+    ["unknown_failure", "upstream_error"],
+  ]) {
+    const failure = { error: { type, code: "example_code", message: "Example failure" }, model: "example" };
+    const f = await fixture(t, (_body, _req, res) => sse(res, [
+      { type: "response.output_item.done", output_index: 0, item: message("Partial answer") },
+      failure,
+    ]));
+    const frames = await events(await post(f.url, { model: "gpt", input: "Hello", stream: true }));
+    assert.ok(frames.some(frame => frame.type === "response.output_item.done"));
+    assert.ok(frames.every(frame => frame.type));
+    const last = frames.at(-1);
+    assert.equal(last.type, "response.failed");
+    assert.equal(last.response.error.code, expected);
+    assert.equal(last.response.error.message, failure.error.message);
+    assert.deepEqual(last.response.error.upstream, { body: failure });
+  }
+});
+
 test("native HTTP failures preserve status, original fields and body without retries", async (t) => {
   const failures = [
     { status: 429, error: { code: "usage_limit_reached", type: "usage_limit_reached", message: "Synthetic plan limit", plan_type: "plus", resets_at: 1900000000 } },

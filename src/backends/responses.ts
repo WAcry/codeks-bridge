@@ -1,6 +1,6 @@
 import { encodeReasoning } from "../carrier.ts";
 import { adaptEffortUpdates } from "../effort-updates.ts";
-import { BridgeError, ResponsesIncompleteError, responsesStreamError } from "../errors.ts";
+import { BridgeError, ResponsesIncompleteError, responsesStreamError, upstreamError } from "../errors.ts";
 import { isOpaqueStateItem, prepareHistory } from "../history.ts";
 import { reasoningEffort } from "../profiles.ts";
 import { parseJsonSse } from "../sse.ts";
@@ -214,7 +214,11 @@ export const runResponses: Backend = async (context, writer) => {
     return terminal({ type: result.status === "incomplete" ? "response.incomplete" : "response.completed", response: result });
   }
   if (!response.body) throw new BridgeError("The upstream returned an empty response", "stream_error", 502);
-  for await (const { json: event } of parseJsonSse(response.body)) {
+  for await (const { event: eventName, json: event } of parseJsonSse(response.body)) {
+    if (!eventName && event.type === undefined && event.error && typeof event.error === "object" && !Array.isArray(event.error)) {
+      releasePhase();
+      throw upstreamError(undefined, event, response.headers);
+    }
     switch (event.type) {
       case "response.output_item.added":
       case "response.output_item.done":

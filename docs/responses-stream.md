@@ -38,6 +38,8 @@ GPT 的 `response.incomplete` 保留原类型、原因和 usage，不改成通�
 
 上游流内错误保留完整 error 对象，放入 `response.failed.response.error`；上游提供完整 response envelope 时也一并保留。`code`、`type`、`misalignment`、`plan_type`、`resets_at` 等字段不改写，也不按 GPT 错误码白名单分类。只有 error 中缺少 `retry-after` 而上游 HTTP header 提供了它时，才补入 `error.headers`。非流式客户端收到相同原生错误，HTTP 状态为 502；它不能恢复已经成功建立的上游流的 HTTP 错误状态。响应 header 按上述边界保留，不制造复合请求 ID。
 
+部分兼容上游在 SSE 中直接发送带有 `error` 对象的 JSON，没有事件名或 JSON `type`。bridge 按下文的协议转换规则处理此类错误，并将完整 JSON 保存在 `error.upstream.body` 中。例如，参数校验失败会立即报告给客户端，临时容量错误仍允许重试。
+
 这是保留客户端行为的协议边界。已核对 Codex `0.163.0` 的 `codex-rs/codex-api/src/api_bridge.rs` 与 `sse/responses_error.rs`：HTTP 和 SSE 使用不同的错误处理路径，部分专用提示依赖原错误字段，未知 SSE code 则会进入可重试分支。把 HTTP 400 改成 200 + SSE，或把原生策略错误改名为 `upstream_error`，都可能把原本会停止的请求变成重试。bridge 因此接受等待响应头期间没有心跳的代价，不自行维护另一套 GPT 重试分类。
 
 ### Claude 与 DeepSeek 的协议转换
