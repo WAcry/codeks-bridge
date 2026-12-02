@@ -3,6 +3,7 @@ import { BridgeError, transportError, upstreamError } from "../errors.ts";
 import { isOpaqueStateItem, prepareHistory } from "../history.ts";
 import { parseJsonSse } from "../sse.ts";
 import { buildToolSet, normalizeToolDeclarations } from "../tools.ts";
+import { adaptEffortUpdates } from "../effort-updates.ts";
 import type { ToolSet } from "../tools.ts";
 import type { BackendContext, BackendResult } from "../types.ts";
 import { upstreamFetch } from "../upstream.ts";
@@ -143,7 +144,8 @@ function toolChoice(choice: unknown, tools: ToolSet): unknown {
 }
 
 export function buildChatRequest(context: BackendContext, dialect: ChatDialect): { body: Record<string, any>; tools: ToolSet } {
-  context = { ...context, request: normalizeToolDeclarations(context.request) };
+  const requestWithEffort = adaptEffortUpdates(context.request, context.route.profile.model_info.supports_reasoning_effort_updates);
+  context = { ...context, request: normalizeToolDeclarations(requestWithEffort) };
   const { request, route } = context;
   const tools = buildToolSet(request.tools);
   const body: Record<string, any> = { ...dialect.requestParameters(context) };

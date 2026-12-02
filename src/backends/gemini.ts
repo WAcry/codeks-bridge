@@ -7,6 +7,7 @@ import { reasoningEffort, reasoningSummaryRequested } from "../profiles.ts";
 import { parseJsonSse } from "../sse.ts";
 import { prepareToolCall, toolCallForReplay, toolResultForReplay, writeToolCall } from "../tool-calls.ts";
 import { buildToolSet, normalizeToolDeclarations, type ToolSet } from "../tools.ts";
+import { adaptEffortUpdates } from "../effort-updates.ts";
 import type { Backend, BackendContext } from "../types.ts";
 import { upstreamFetch } from "../upstream.ts";
 import type { Usage } from "../writer.ts";
@@ -65,8 +66,8 @@ function toolChoice(value: any, tools: ToolSet): Record<string, any> | undefined
 }
 
 export function buildGeminiRequest(context: BackendContext): { body: Record<string, any>; tools: ToolSet; continuationBefore?: string } {
-  const request = normalizeToolDeclarations(context.request);
   const { route } = context;
+  const request = normalizeToolDeclarations(adaptEffortUpdates(context.request, route.profile.model_info.supports_reasoning_effort_updates));
   const tools = buildToolSet(request.tools);
   const system = request.instructions ? [{ text: request.instructions }] : [];
   const contents: Content[] = [];

@@ -9,7 +9,7 @@ function exposedModels(config: BridgeConfig) {
 /** Serve client-exposed aliases, using their own reviewed client behavior. */
 export function buildCatalog(config: BridgeConfig): { models: Record<string, any>[] } {
   return { models: exposedModels(config).map(([slug, model], priority) => ({
-    ...modelProfile(model, config.upstreams[model.upstream]).model_info,
+    ...modelProfile(model).model_info,
     slug, display_name: slug, priority, visibility: model.visibility ?? "list", supported_in_api: true,
   })) };
 }

@@ -1,4 +1,5 @@
 import { encodeReasoning } from "../carrier.ts";
+import { adaptEffortUpdates } from "../effort-updates.ts";
 import { BridgeError, ResponsesIncompleteError, responsesStreamError } from "../errors.ts";
 import { isOpaqueStateItem, prepareHistory } from "../history.ts";
 import { reasoningEffort } from "../profiles.ts";
@@ -13,6 +14,7 @@ export function responsesBody({ request, route, compacting }: BackendContext): R
   if (request.previous_response_id) {
     throw new BridgeError("previous_response_id is unsupported; send the complete conversation items");
   }
+  request = adaptEffortUpdates(request, route.profile.model_info.supports_reasoning_effort_updates, true);
   const input = prepareHistory(request.input, route).map((item) => {
     // An assistant message id can reference a reasoning item that was filtered
     // during a model switch or an agent fork. Full content needs neither id.
