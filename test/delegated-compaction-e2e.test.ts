@@ -137,9 +137,11 @@ test("model switches retain native checkpoints for delegated recompression and a
   const firstUser = user("RETAINED_USER_TASK");
   const catalog: any = await (await fetch(`${f.url}/v1/models`)).json();
   assert.deepEqual(catalog.models.map((model: any) => model.slug), ["gpt", "claude", "unused"]);
-  const first = await result(await post(f.url, { model: "gpt", input: [tools, firstUser, answer("OLD_WORK"), trigger], reasoning: { effort: "xhigh" } }));
+  const effortUpdate = { type: "configuration_update", reasoning: { effort: "low" } };
+  const first = await result(await post(f.url, { model: "gpt", input: [tools, firstUser, effortUpdate, answer("OLD_WORK"), trigger], reasoning: { effort: "xhigh" } }));
   const k1 = first.output[0];
   assert.equal(f.seen[0].body.reasoning.effort, "xhigh", "Self compaction keeps the working request's effort");
+  assert.deepEqual(f.seen[0].body.input[2], effortUpdate);
   const gptWork = await result(await post(f.url, { model: "gpt", input: [tools, firstUser, k1, user("GPT_CONTINUATION")] }));
   assert.equal(f.seen.length, 2, "Compatible GPT continuation does not need handoff");
   const afterGpt = [tools, firstUser, k1, user("GPT_CONTINUATION"), ...gptWork.output, user("CLAUDE_NEW_TASK")];
@@ -291,10 +293,14 @@ test("delegating without a mode retains the worker's summary default and uses th
   assert.equal(compressed.usage.total_tokens, handoffUsage.total_tokens);
   assert.deepEqual((await latest(f.url)).upstream.map((call: any) => call.label), ["summary"]);
   assert.equal(resolveModel(f.config, "gpt").origin.id, resolveModel(f.config, "compressor").origin.id);
-  await result(await post(f.url, { model: "gpt", input: [user("Same deployment, separate preset"), trigger], reasoning: { effort: "high" } }));
+  const question = user("Same deployment, separate preset");
+  const update = { type: "configuration_update", reasoning: { effort: "low" } };
+  const otherSetting = { text: { format: { type: "text" } } };
+  await result(await post(f.url, { model: "gpt", input: [update, question, { ...update, ...otherSetting }, trigger], reasoning: { effort: "high" } }));
   assert.equal(f.seen.length, 2);
   assert.equal(f.seen[1].body.reasoning.effort, resolveModel(f.config, "compressor").profile.default_effort,
     "A delegated alias selects its effort preset even when it shares the worker's deployment");
+  assert.deepEqual(f.seen[1].body.input.slice(0, -1), [question, { type: "configuration_update", ...otherSetting }]);
 });
 
 for (const failure of ["http", "stream"] as const) {

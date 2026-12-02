@@ -2,6 +2,12 @@
 
 bridge 能识别的 reasoning 默认只恢复给产生它的目标，配置可以允许其他来源。是否允许复用和如何解码是两件事：来源策略由 `replay.reasoning_from` 决定，载荷的 `format` 告诉 adapter 如何还原内容。无法识别的历史状态默认原样透传，详见[未识别的历史状态](config.md#未识别的历史状态)。
 
+## 会话中的 effort 调整
+
+当模型目录声明 `supports_reasoning_effort_updates` 时，支持该能力的 codeks 可以为普通回合或 `thread/sample` 保留请求顶层的 effort，在 `input` 中追加 `configuration_update.reasoning.effort`。GPT Responses 保留更新的位置和其他字段，按该模型的 `reasoning.effort_map` 转换档位。Claude 使用 Messages API 的[逐消息 effort](backends-anthropic.md#历史与-thinking)。Gemini 和 DeepSeek 使用请求级 effort，目录不声明逐消息更新能力。
+
+与支持自定义目录逐消息更新的 codeks 配套使用时，先升级 bridge。通过 `model_catalog_json` 读取静态目录的安装还需重新导出目录；通过 `model_catalog_url` 的安装由客户端刷新目录。
+
 ## 显示与推理分开
 
 目录的 `default_reasoning_summary`、客户端的 `model_reasoning_summary` 和请求的 `reasoning.summary` 控制可见摘要。Claude、DeepSeek 和 Gemini 沿用 GPT-6.2 Sol 的摘要默认值 `none`。在 codeks 配置 `model_reasoning_summary = "auto"` 可打开显示，也可使用 `concise` 或 `detailed`。已核对 Codex `0.163.0` 的 `codex-rs/core/src/client.rs`。`build_reasoning` 在有效配置为 `none` 时省略请求的 summary 字段，第三方 adapter 对缺省和 `none` 均只保存完整原生载荷，并按来源策略回放。GPT 透传原生参数和上游摘要事件，由上游响应显示选择。实际推理与摘要显示独立。

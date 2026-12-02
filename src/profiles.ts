@@ -1,5 +1,5 @@
 import { getCatalogEntry } from "./model-catalog.ts";
-import type { AdapterId, ModelConfig, ModelProfile, ResolvedModel, ResponsesRequest } from "./types.ts";
+import type { AdapterId, ModelConfig, ModelProfile, ResolvedModel, ResponsesRequest, UpstreamConfig } from "./types.ts";
 
 /** Protocol representations belong to adapters; model defaults belong to the catalog. */
 const FORMATS: Record<AdapterId, Pick<ModelProfile, "id" | "api" | "reasoning_format" | "native_compaction_format">> = {
@@ -25,7 +25,7 @@ function ultraEffort(info: Record<string, any>, levels: string[]): string | unde
   return ordinary.includes("max") ? "max" : ordinary.at(-1);
 }
 
-export function modelProfile(model: ModelConfig): ModelProfile {
+export function modelProfile(model: ModelConfig, upstream?: UpstreamConfig): ModelProfile {
   const entry = getCatalogEntry(model.catalog);
   const info = entry.model;
   const levels = info.supported_reasoning_levels.map((level: { effort: string }) => level.effort) as string[];
@@ -45,6 +45,10 @@ export function modelProfile(model: ModelConfig): ModelProfile {
     if (!Object.hasOwn(effort_map, info.default_reasoning_level)) info.default_reasoning_level = Object.keys(effort_map)[0];
   }
   if (model.reasoning?.default_effort !== undefined) info.default_reasoning_level = model.reasoning.default_effort;
+  if (entry.adapter === "claude-messages") {
+    const thinking = { ...upstream?.options, ...model.options }.thinking as { type?: string } | undefined;
+    if (thinking?.type === "between_tools" || thinking?.type === "disabled") info.supports_reasoning_effort_updates = false;
+  }
   if (model.context_window !== undefined) info.context_window = info.max_context_window = model.context_window;
   if (model.input_modalities !== undefined) info.input_modalities = [...model.input_modalities];
   if (model.service_tiers !== undefined) {

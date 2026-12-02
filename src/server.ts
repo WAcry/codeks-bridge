@@ -9,7 +9,7 @@ import { runResponses } from "./backends/responses.ts";
 import { runAnthropic } from "./backends/anthropic.ts";
 import { runDeepSeek } from "./backends/deepseek.ts";
 import { runGemini } from "./backends/gemini.ts";
-import { compact, isCompactionRequest } from "./compaction.ts";
+import { compact, delegatedCompactionInput, isCompactionRequest } from "./compaction.ts";
 import { CompactionHandoffStore } from "./compaction-handoff.ts";
 import { Inspector, withCaptureLabel, type Exchange } from "./inspect/capture.ts";
 import type { StandaloneKind } from "./inspect/capture.ts";
@@ -131,6 +131,7 @@ export function createBridgeServer(value: BridgeConfig, options: BridgeServerOpt
       // A distinct alias selects its own effort preset, even for the same deployment.
       const executionRequest = route.slug === caller.slug ? request : {
         ...request, model: route.slug,
+        input: delegatedCompactionInput(request.input),
         reasoning: { ...request.reasoning, effort: route.profile.default_effort },
       };
       const responsesLite = req.headers["x-openai-internal-codex-responses-lite"] === "true" ||

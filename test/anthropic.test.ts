@@ -26,6 +26,7 @@ const tool = { type: "function", name: "lookup", parameters: { type: "object", p
 const thinking = { type: "thinking", thinking: "Synthetic reasoning.", signature: "synthetic_signature" };
 const reasoning = { type: "reasoning", encrypted_content: encodeReasoning({ source: route.origin, format: route.profile.reasoning_format, data: thinking }) };
 const message = (role: string, text: string) => ({ type: "message", role, content: [{ type: "input_text", text }] });
+const effortUpdate = (effort: string) => ({ type: "configuration_update", reasoning: { effort } });
 const events = (...values: unknown[]) => values.map((value) => formatSse(value)).join("");
 const start = { type: "message_start", message: { usage: { input_tokens: 10, cache_read_input_tokens: 100, cache_creation_input_tokens: 20, output_tokens: 1 } } };
 const finish = (stop = "end_turn") => [
@@ -220,6 +221,34 @@ test("Messages uses adaptive thinking and permits explicit endpoint options", ()
   assert.deepEqual(body.tool_choice, { type: "none" });
   body = buildAnthropicRequest({ ...ctx, route: { ...route, config: { ...route.config, options: { thinking: { type: "enabled", budget_tokens: 2048 } } } } }).body;
   assert.deepEqual(body.thinking, { type: "enabled", budget_tokens: 2048, block_binding: { prefix_mismatch_behavior: "drop_block" } });
+});
+
+test("Messages preserves ordered effort changes and the request-level baseline", () => {
+  const { body, betas } = buildAnthropicRequest(context({ reasoning: { effort: "high" }, input: [
+    message("user", "Start."), message("assistant", "Ready."),
+    effortUpdate("low"), message("user", "Summarize."), message("assistant", "Done."),
+    message("user", "Review."), effortUpdate("ultra"),
+  ] }));
+  assert.deepEqual(body.output_config, { effort: "high" });
+  assert.deepEqual(body.messages.map((m: any) => m.role), ["user", "assistant", "system", "user", "assistant", "user", "system"]);
+  assert.deepEqual(body.messages[2], { role: "system", content: [], output_config: { effort: "low" } });
+  assert.deepEqual(body.messages[6], { role: "system", content: [], output_config: { effort: "max" } });
+  assert.ok(betas.includes("mid-conversation-output-config-2026-07-01"));
+  assert.throws(() => buildAnthropicRequest(context({ input: [
+    { ...effortUpdate("low"), text: { format: { type: "text" } } },
+  ] })), /support only reasoning.effort/);
+});
+
+test("Messages keeps a user effort change after outstanding tool results", () => {
+  const { body } = buildAnthropicRequest(context({ tools: [tool], input: [
+    message("user", "Look it up."),
+    { type: "function_call", call_id: "a", name: "lookup", arguments: "{}" },
+    message("user", "Summarize the result."), effortUpdate("low"),
+    { type: "function_call_output", call_id: "a", output: "Found." },
+  ] }));
+  assert.deepEqual(body.messages.map((m: any) => m.role), ["user", "assistant", "user", "system"]);
+  assert.deepEqual(body.messages[2].content.map((b: any) => b.type), ["tool_result", "text"]);
+  assert.equal(body.messages[3].output_config.effort, "low");
 });
 
 test("Messages defaults binding controls independently of native thinking options", () => {

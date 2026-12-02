@@ -144,7 +144,7 @@ export async function loadConfig(path: string): Promise<BridgeConfig> {
 export function resolveModel(config: BridgeConfig, slug: string): ResolvedModel {
   if (typeof slug !== "string" || !Object.hasOwn(config.models, slug)) throw new BridgeError("Unknown model. Use GET /v1/models to list exposed models.");
   const model = config.models[slug];
-  const profile = modelProfile(model);
+  const profile = modelProfile(model, config.upstreams[model.upstream]);
   const source = origin(config, model);
   const allowed = (names: string[] = []) => new Set([source.id, ...names.map(name => origin(config, config.models[name]).id)]);
   return {
