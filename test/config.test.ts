@@ -482,6 +482,7 @@ test("third-party defaults retain the Codex role and provide model-specific Ultr
     }
     assert.deepEqual(getCatalogEntry(key).source, template.source);
     assert.equal(info.default_reasoning_summary, template.model.default_reasoning_summary);
+    assert.equal(info.supports_reasoning_effort_updates, vendor === "Claude");
     assert.equal(info.shell_type, "unified_exec");
     assert.deepEqual(info.service_tiers, []);
     assert.deepEqual(info.additional_speed_tiers, []);
@@ -522,6 +523,7 @@ test("Claude 5.5 catalogs offer thinking efforts and permit an explicit Sonnet n
   for (const entry of buildCatalog(c).models) {
     assert.deepEqual(entry.supported_reasoning_levels.map((level: any) => level.effort), ["low", "medium", "high", "xhigh", "max", "ultra"]);
     assert.equal(entry.default_reasoning_level, "medium");
+    assert.equal(entry.supports_reasoning_effort_updates, entry.slug === "opus");
   }
   const route = resolveModel(c, "sonnet");
   const { body } = buildAnthropicRequest({
@@ -556,6 +558,10 @@ test("Haiku 5.5 uses adaptive thinking and the shared Claude effort choices", ()
   assert.deepEqual(body.output_config, { effort: "medium" });
   assert.equal(buildAnthropicRequest({ ...ctx, request: { ...ctx.request, reasoning: { summary: "auto" } } })
     .body.thinking.display, "summarized");
+  c.upstreams.anthropic.options = { thinking: { type: "disabled" } };
+  assert.equal(buildCatalog(c).models[0].supports_reasoning_effort_updates, false);
+  c.models.haiku.options = { thinking: { type: "adaptive" } };
+  assert.equal(buildCatalog(c).models[0].supports_reasoning_effort_updates, true);
 });
 
 test("DeepSeek offers native effort choices and client Ultra", () => {

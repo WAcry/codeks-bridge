@@ -11,8 +11,9 @@ import { upstreamFetch } from "../upstream.ts";
 import { prepareToolCall, toolCallForReplay, toolResultForReplay, writeToolCall } from "../tool-calls.ts";
 
 type Block = Record<string, any>;
-interface Message { role: "user" | "assistant"; content: Block[] }
+interface Message { role: "user" | "assistant" | "system"; content: Block[]; output_config?: { effort: string } }
 const THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01";
+const PER_MESSAGE_EFFORT_BETA = "mid-conversation-output-config-2026-07-01";
 
 function contentBlocks(content: unknown): Block[] {
   if (typeof content === "string") return content ? [{ type: "text", text: content }] : [];
@@ -76,7 +77,7 @@ export function buildAnthropicRequest(context: BackendContext): {
   }));
   const system: Block[] = request.instructions ? [{ type: "text", text: request.instructions }] : [];
   const messages: Message[] = [];
-  const append = (role: Message["role"], blocks: Block[]) => {
+  const append = (role: "user" | "assistant", blocks: Block[]) => {
     if (!blocks.length) return;
     const last = messages.at(-1);
     if (last?.role === role) last.content.push(...blocks);
@@ -86,6 +87,11 @@ export function buildAnthropicRequest(context: BackendContext): {
     if (isOpaqueStateItem(item)) {
       // Keep unknown state opaque. The endpoint decides whether it accepts it.
       append("assistant", [item]);
+    } else if (item.type === "configuration_update") {
+      if (typeof item.reasoning?.effort !== "string" || item.text !== undefined) {
+        throw new BridgeError("Messages configuration updates support only reasoning.effort.");
+      }
+      messages.push({ role: "system", content: [], output_config: { effort: reasoningEffort(route, item.reasoning.effort) } });
     } else if (item.type === "bridge_reasoning") {
       const block = item.state.data;
       if (!block || !["thinking", "redacted_thinking"].includes(block.type)) {
@@ -125,7 +131,7 @@ export function buildAnthropicRequest(context: BackendContext): {
   }
   // A failed response can leave a complete thinking/text item in codeks history.
   // Claude requires a user boundary to resume. Do not mask a missing tool result.
-  const tail = messages.at(-1);
+  const tail = messages.findLast(message => message.role !== "system");
   const continuationBefore = tail?.role === "assistant" && !tail.content.some(block => block.type === "tool_use")
     ? "Continue." : undefined;
   if (continuationBefore) append("user", [{ type: "text", text: continuationBefore }]);
@@ -186,7 +192,9 @@ export function buildAnthropicRequest(context: BackendContext): {
       delete body.output_config.format;
     }
   }
-  return { body, tools, betas: [THINKING_BINDING_BETA], continuationBefore };
+  const betas = [THINKING_BINDING_BETA];
+  if (messages.some(message => message.role === "system")) betas.push(PER_MESSAGE_EFFORT_BETA);
+  return { body, tools, betas, continuationBefore };
 }
 
 function tokenCount(value: unknown): number {

@@ -10,6 +10,7 @@
     "将模型标识和展示信息改为 DeepSeek Flash；主提示词首句只替换底层模型身份，保留 Codex 代理角色及其余提示词。",
     "默认工作窗口为 400000，最大窗口为 1000000；沿用模板的压缩阈值设置。",
     "默认 effort 为 high；目录说明沿用模板同名档位，ultra 映射到原生 max。",
+    "原生接口按请求设置推理档位，关闭消息级 effort 更新。",
     "保留文本和图片输入。关闭 adapter 尚未转换的 verbosity 和 original image detail 声明，清空 GPT 专属服务档位、访问计划、推广与升级提示。",
     "DeepSeek Chat 使用原生 thinking 与 reasoning_effort；输出预算由请求、模型配置或上游决定。"
   ],
@@ -125,7 +126,7 @@
     "supports_search_tool": true,
     "supports_experimental_context": false,
     "use_responses_lite": true,
-    "supports_reasoning_effort_updates": true,
+    "supports_reasoning_effort_updates": false,
     "node_repl_auto_review_required": true,
     "node_repl_disabled": false,
     "tool_mode": "code_mode_only",

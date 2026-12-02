@@ -273,6 +273,21 @@ test("Responses restores explicitly shared reasoning and honors configured reque
   assert.equal(body.stream, true);
 });
 
+test("Responses maps effort updates in place and keeps the request-level effort", () => {
+  const route = resolveModel(validateConfig({
+    ...config,
+    models: { test: { ...config.models.test, reasoning: { effort_map: { low: "minimal", high: "xhigh" } } } },
+  }), "test");
+  const user = { type: "message", role: "user", content: "Follow up." };
+  const format = { type: "configuration_update", text: { format: { type: "text" } } };
+  const update = { type: "configuration_update", reasoning: { effort: "low", extra: true } };
+  const input = [format, user, update];
+  const body = responsesBody(context({ route, request: { model: "test", input, reasoning: { effort: "high" } } }));
+  assert.equal(body.reasoning.effort, "xhigh");
+  assert.deepEqual(body.input, [format, user, { ...update, reasoning: { effort: "minimal", extra: true } }]);
+  assert.equal(update.reasoning.effort, "low");
+});
+
 test("Responses stream errors preserve upstream details and retry hints", async () => {
   const failure = { error: { code: "server_is_overloaded", message: "Capacity unavailable.", headers: { "Retry-After": "12" }, request_id: "synthetic_request" } };
   await fakeUpstream([{ type: "response.failed", response: failure }], async (base) => {

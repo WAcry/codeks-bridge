@@ -7,7 +7,7 @@ const isResult = (item: Item) => ["function_call_output", "custom_tool_call_outp
 const isCheckpoint = (item: Item) => ["compaction", "compaction_summary"].includes(item.type);
 const isUser = (item: Item) => (item.type === "message" || !item.type) && item.role === "user";
 const isReminder = (item: Item) =>
-  item.type === "additional_tools" ||
+  item.type === "additional_tools" || item.type === "configuration_update" ||
   ((item.type === "message" || !item.type) && ["user", "developer", "system"].includes(item.role));
 
 function toolName(item: Item): string {

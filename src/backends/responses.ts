@@ -22,6 +22,9 @@ export function responsesBody({ request, route, compacting }: BackendContext): R
       if (typeof item.state.data !== "string") throw new BridgeError("Invalid Responses reasoning data.");
       return { type: "reasoning", summary: item.summary, encrypted_content: item.state.data };
     }
+    if (item.type === "configuration_update" && typeof item.reasoning?.effort === "string") {
+      item.reasoning.effort = reasoningEffort(route, item.reasoning.effort);
+    }
     return toolItemForResponses(item);
   });
   const body: Record<string, any> = {

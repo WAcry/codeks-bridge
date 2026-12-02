@@ -10,7 +10,9 @@ Claude [目录条目](../catalog/README.md)使用 `claude-messages` adapter，�
 
 Fable 5.2 默认 effort 为 `high`，其余 Claude 条目为 `medium`。普通映射提供 `low`、`medium`、`high`、`xhigh`、`max` 并保留同名值，使用 adaptive thinking 并写入 `output_config.effort`。codeks 的 `ultra` 注入多代理提示词，并将 Fable 5.2 与 Opus 5.5 的原生 effort 设为 `xhigh`、Sonnet 5.5 与 Haiku 5.5 设为 `max`。
 
-Fable 5.2 与 Opus 5.5 始终启用 adaptive thinking。Sonnet 5.5 的最低模式是 `between_tools`，关闭回复前的思考，但仍在工具之间返回带签名的进度说明。这些模型都拒绝 `thinking.type: "disabled"`，因此目录不把 `none` 作为可选档位。Sonnet 的 `between_tools` 只接受 `high` 或以下 effort，且 `thinking` 对象中不能附带 `display`、`budget_tokens` 等字段。[官方 thinking 规则](https://platform.claude.com/docs/en/build-with-claude/thinking)、[Sonnet 5.5 变更说明](https://platform.claude.com/docs/en/models/sonnet-5-5/whats-new-sonnet-5-5)
+收到 `configuration_update.reasoning.effort` 时，bridge 在对应位置插入空内容的 `role: "system"` 消息，在该消息的 `output_config.effort` 中写入映射后的档位，并为本次请求添加 `mid-conversation-output-config-2026-07-01` beta。请求顶层的 effort 保留原值，使更新之前的前缀可以继续命中缓存。更新紧接含新输入的 user 消息时对这次回答生效；在其他位置，从下一条含新输入的 user 消息起生效，并持续到下次调整。仅含 `tool_result` 的消息不算新输入。[Anthropic 逐消息 effort 文档](https://platform.claude.com/docs/en/build-with-claude/effort-per-message)
+
+Fable 5.2 与 Opus 5.5 始终启用 adaptive thinking。Sonnet 5.5 的最低模式是 `between_tools`，关闭回复前的思考，但仍在工具之间返回带签名的进度说明。这些模型都拒绝 `thinking.type: "disabled"`，因此目录不把 `none` 作为可选档位。连接或模型的原生 `options.thinking.type` 设置为 `between_tools` 或 `disabled` 时，该别名的目录只声明请求级 effort。Sonnet 的 `between_tools` 只接受 `high` 或以下 effort，且 `thinking` 对象中不能附带 `display`、`budget_tokens` 等字段。[官方 thinking 规则](https://platform.claude.com/docs/en/build-with-claude/thinking)、[Sonnet 5.5 变更说明](https://platform.claude.com/docs/en/models/sonnet-5-5/whats-new-sonnet-5-5)
 
 `reasoning.summary` 缺省或为 `none` 时选择 `display: "omitted"`。`auto`、`concise`、`detailed` 选择 `summarized`，摘要长度由上游决定。目录沿用 GPT-6.2 Sol 的默认值 `none`。要显示摘要，在 codeks 配置中设置 `model_reasoning_summary = "auto"`。thinking 和载荷回放独立于显示开关。
 
