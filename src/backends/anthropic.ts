@@ -1,5 +1,6 @@
 import { encodeReasoning } from "../carrier.ts";
 import { resolveClaudeOptions } from "../adapter-options.ts";
+import { adaptEffortUpdates } from "../effort-updates.ts";
 import { BridgeError, upstreamError } from "../errors.ts";
 import { isOpaqueStateItem, prepareHistory } from "../history.ts";
 import { reasoningEffort, reasoningSummaryRequested } from "../profiles.ts";
@@ -68,7 +69,16 @@ export function buildAnthropicRequest(context: BackendContext): {
   continuationBefore?: string;
 } {
   const { route } = context;
-  const request = normalizeToolDeclarations(context.request);
+  const thinking = (route.config.options?.thinking ?? route.upstream.options?.thinking) as { type?: string } | undefined;
+  const thinkingType = thinking?.type ?? (reasoningEffort(route, context.request.reasoning?.effort) === "none" ? "disabled" : "adaptive");
+  // "none" switches thinking mode and cannot be carried by a per-message output_config.
+  const updatesDisableThinking = Array.isArray(context.request.input) && context.request.input.some(item =>
+    item?.type === "configuration_update" && typeof item.reasoning?.effort === "string" && reasoningEffort(route, item.reasoning.effort) === "none"
+  );
+  const nativePerMessage = thinkingType !== "between_tools" && thinkingType !== "disabled" && !updatesDisableThinking;
+  const request = normalizeToolDeclarations(adaptEffortUpdates(
+    context.request, route.profile.model_info.supports_reasoning_effort_updates, nativePerMessage,
+  ));
   const settings = resolveClaudeOptions(route);
   const tools = buildToolSet(request.tools);
   const definitions = tools.entries.map(tool => ({

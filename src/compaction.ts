@@ -26,19 +26,6 @@ export function isCompactionRequest(request: ResponsesRequest): boolean {
   return Array.isArray(request.input) && request.input.some((item) => item.type === "compaction_trigger");
 }
 
-/** A delegated executor owns its effort preset, including for historical turns. */
-export function delegatedCompactionInput(input: ResponsesRequest["input"]): ResponsesRequest["input"] {
-  if (!Array.isArray(input)) return input;
-  return input.flatMap((item) => {
-    if (item.type !== "configuration_update" || item.reasoning?.effort === undefined) return [item];
-    const { effort: _effort, ...reasoning } = item.reasoning;
-    const update = { ...item };
-    if (Object.keys(reasoning).length) update.reasoning = reasoning;
-    else delete update.reasoning;
-    return Object.keys(update).some(key => key !== "type" && key !== "id") ? [update] : [];
-  });
-}
-
 function compactionInput(request: ResponsesRequest): Item[] {
   if (!Array.isArray(request.input)) throw new BridgeError("Compaction requires an input array.");
   const triggers = request.input.filter((item) => item.type === "compaction_trigger");

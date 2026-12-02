@@ -180,6 +180,31 @@ test("DeepSeek maps efforts for any deployment name, forced tools and JSON outpu
   assert.equal(buildDeepSeekRequest(ctx).body.response_format, undefined);
 });
 
+test("DeepSeek consumes effort updates and maps the latest selection to the request", () => {
+  const input = [
+    { type: "configuration_update", reasoning: { effort: "low" } },
+    { type: "message", role: "user", content: "Continue." },
+    { type: "configuration_update", reasoning: { effort: "ultra" } },
+  ];
+  const ctx = context(input);
+  const original = structuredClone(ctx.request);
+  const { body } = buildDeepSeekRequest(ctx);
+  assert.equal(body.reasoning_effort, "max");
+  assert.deepEqual(body.messages, [{ role: "user", content: "Continue." }]);
+
+  const config = modelConfig();
+  config.models.flash.options = { reasoning_effort: "low" };
+  ctx.route = resolveModel(config, "flash");
+  assert.equal(buildDeepSeekRequest(ctx).body.reasoning_effort, "low");
+  delete config.models.flash.options;
+  config.models.flash.supports_reasoning_effort_updates = false;
+  ctx.route = resolveModel(config, "flash");
+  const disabled = buildDeepSeekRequest(ctx).body;
+  assert.equal(disabled.reasoning_effort, "high");
+  assert.deepEqual(disabled.messages, body.messages);
+  assert.deepEqual(ctx.request, original);
+});
+
 test("DeepSeek uses configured effort mappings and lets options override derived parameters", () => {
   const config = modelConfig();
   config.models.flash.reasoning = { default_effort: "brief", effort_map: { brief: "low", thorough: "max" } };

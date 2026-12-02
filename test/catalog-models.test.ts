@@ -88,7 +88,7 @@ for (const [key, defaultEffort, ultra, levels] of [
     assert.equal(entry.use_responses_lite, true);
     assert.equal(entry.shell_type, "unified_exec");
     assert.equal(entry.default_reasoning_summary, "none");
-    assert.equal(entry.supports_reasoning_effort_updates, false);
+    assert.equal(entry.supports_reasoning_effort_updates, true);
     assert.equal(entry.supports_image_detail_original, false);
     assert.deepEqual(entry.input_modalities, ["text", "image"]);
     assert.deepEqual(entry.service_tiers, []);

@@ -288,6 +288,24 @@ test("Responses maps effort updates in place and keeps the request-level effort"
   assert.equal(update.reasoning.effort, "low");
 });
 
+test("Responses aliases with updates disabled retain other settings from replayed updates", () => {
+  const route = resolveModel(validateConfig({
+    ...config, models: { test: { ...config.models.test, supports_reasoning_effort_updates: false } },
+  }), "test");
+  const input = [
+    { type: "message", role: "user", content: "Hello" },
+    { type: "configuration_update", reasoning: { effort: "high" } },
+    { type: "configuration_update", reasoning: { effort: "low", extra: true }, text: { format: { type: "text" } } },
+  ];
+  const original = structuredClone(input);
+  const body = responsesBody(context({ route, request: { model: "test", input, reasoning: { effort: "medium" } } }));
+  assert.equal(body.reasoning.effort, "medium");
+  assert.deepEqual(body.input, [
+    original[0], { type: "configuration_update", reasoning: { extra: true }, text: { format: { type: "text" } } },
+  ]);
+  assert.deepEqual(input, original);
+});
+
 test("Responses stream errors preserve upstream details and retry hints", async () => {
   const failure = { error: { code: "server_is_overloaded", message: "Capacity unavailable.", headers: { "Retry-After": "12" }, request_id: "synthetic_request" } };
   await fakeUpstream([{ type: "response.failed", response: failure }], async (base) => {

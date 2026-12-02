@@ -153,6 +153,7 @@ token 临近过期时自动续期并写回原文件；HTTP 401 可触发一次�
 | `input_modalities` | 可选，覆盖条目中的 `text`/`image`/`audio` 能力声明 |
 | `service_tiers` | 可选，完整替换客户端可选服务档位；每项为 `{id, name, description}`，`[]` 清空额外档位 |
 | `reasoning` | 默认 effort 及其到原生值的映射 |
+| `supports_reasoning_effort_updates` | 布尔值，默认 `true`，允许 codeks 在会话中逐次更新此别名的 effort。设为 `false` 时使用请求顶层的 effort |
 | `replay` | reasoning、原生压缩的允许来源，以及未识别历史状态的处理方式 |
 | `compaction` | 压缩方式、执行模型，以及本目标是否接收原生压缩 |
 | `options` | 原生请求参数，覆盖上游级 options |
@@ -235,9 +236,12 @@ token 临近过期时自动续期并写回原文件；HTTP 401 可触发一次�
     "default_effort": "high",
     "effort_map": { "low": "low", "high": "high", "max": "max" }
   },
-  "input_modalities": ["text", "image"]
+  "input_modalities": ["text", "image"],
+  "supports_reasoning_effort_updates": false
 }
 ```
+
+如果某个 GPT 部署不接受 Responses 的 `configuration_update`，可像上例一样在对应的模型别名中关闭逐次更新。同一连接的其他模型仍各自使用自己的设置。[各协议如何应用 effort 更新](reasoning.md#会话中的-effort-调整)
 
 `effort_map` 的键是 codeks 可选档位，值是发给上游的原生值。第三方目录的档位说明参考 GPT-6.2 Sol 同名档位对速度、推理深度和自动分工的描述，与原生参数映射分别维护。提供映射时完整替换目录条目的默认映射；`default_effort` 必须出现在映射中。未指定默认档位时，保留映射中仍存在的条目默认值，否则选映射第一项。Sonnet 的 `between_tools` 模式可通过显式 options 选择，含义和配置见 [Messages](backends-anthropic.md)。
 

@@ -46,6 +46,13 @@ async function execute(values: unknown[], request: Partial<ResponsesRequest> = {
   return { result, events, sent, output: events.filter(event => event.type === "response.output_item.done").map(event => event.item) };
 }
 
+test("Gemini reports invalid history items when projecting effort updates", () => {
+  const input = JSON.parse('[null, {"type":"configuration_update","reasoning":{"effort":"high"}}]');
+  assert.throws(() => buildGeminiRequest(context({ input })), {
+    name: "BridgeError", status: 400, code: "invalid_prompt", message: "Each input item must be an object",
+  });
+});
+
 test("Gemini maps native parameters, preserves JSON schema, latest tools and chronological reminders", () => {
   const newer = structuredClone(tool);
   newer.tools[0].parameters.$defs.Args.required = [];
@@ -67,6 +74,24 @@ test("Gemini maps native parameters, preserves JSON schema, latest tools and chr
   assert.equal(body.generationConfig.responseMimeType, "application/json");
   assert.deepEqual(body.generationConfig.responseJsonSchema, request.request.text.format.schema);
   assert.equal(body.generationConfig.maxOutputTokens, undefined);
+});
+
+test("Gemini translates the last effort update to the native thinking level", () => {
+  const update = { type: "configuration_update", reasoning: { effort: "ultra" } };
+  const ctx = context({ reasoning: { effort: "medium", summary: "auto" }, input: [
+    { type: "configuration_update", reasoning: { effort: "low" } }, message("user", "Continue."), update,
+  ] });
+  const { body } = buildGeminiRequest(ctx);
+  assert.deepEqual(body.generationConfig.thinkingConfig, { thinkingLevel: "HIGH", includeThoughts: true });
+  assert.deepEqual(body.contents, [{ role: "user", parts: [{ text: "Continue." }] }]);
+
+  const disabled = structuredClone(config);
+  disabled.models.flash.supports_reasoning_effort_updates = false;
+  ctx.route = resolveModel(disabled, "flash");
+  assert.equal(buildGeminiRequest(ctx).body.generationConfig.thinkingConfig.thinkingLevel, "MEDIUM");
+  const compound = { ...update, text: { format: { type: "text" } } };
+  assert.throws(() => buildGeminiRequest(context({ input: [compound] })), /configuration.update|reasoning.effort|history item/i);
+  assert.deepEqual(compound, { type: "configuration_update", reasoning: { effort: "ultra" }, text: { format: { type: "text" } } });
 });
 
 test("Gemini keeps tools with NONE and honors native generation options without moving the history", () => {

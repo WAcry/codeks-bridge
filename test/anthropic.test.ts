@@ -239,6 +239,51 @@ test("Messages preserves ordered effort changes and the request-level baseline",
   ] })), /support only reasoning.effort/);
 });
 
+test("Messages uses request-level effort in fixed thinking modes or when an alias disables updates", () => {
+  const input = [message("user", "Start."), effortUpdate("low"), message("user", "Continue."), effortUpdate("high")];
+  const original = structuredClone(input);
+  for (const [thinking, enabled, expected] of [
+    ["between_tools", true, "high"], ["disabled", true, "high"], ["adaptive", false, "medium"],
+  ] as const) {
+    const model = {
+      ...config.models["messages-model"], supports_reasoning_effort_updates: enabled,
+      options: { thinking: { type: thinking } },
+    };
+    const route = resolveModel(validateConfig({ ...config, models: { alias: model } }), "alias");
+    const ctx = { ...context({ input, reasoning: { effort: "medium" } }), route };
+    const { body, betas } = buildAnthropicRequest(ctx);
+    assert.equal(body.thinking.type, thinking);
+    assert.equal(body.output_config.effort, expected);
+    assert.ok(body.messages.every((m: any) => m.role === "user"));
+    assert.ok(!betas.includes("mid-conversation-output-config-2026-07-01"));
+    assert.deepEqual(input, original);
+  }
+});
+
+test("Messages applies switches into and out of disabled thinking at request level", () => {
+  const model = {
+    ...config.models["messages-model"],
+    reasoning: { default_effort: "off", effort_map: { off: "none", medium: "medium", high: "high" } },
+  };
+  const route = resolveModel(validateConfig({ ...config, models: { alias: model } }), "alias");
+  for (const [baseline, updates, thinking, expectedEffort] of [
+    [undefined, ["high"], "adaptive", "high"],
+    ["medium", ["off"], "disabled", undefined],
+    ["medium", ["off", "high"], "adaptive", "high"],
+  ] as const) {
+    const { body, betas } = buildAnthropicRequest({
+      ...context({
+        model: "alias", reasoning: { effort: baseline },
+        input: [message("user", "Start."), ...updates.map(effortUpdate)],
+      }), route,
+    });
+    assert.equal(body.thinking.type, thinking);
+    assert.equal(body.output_config?.effort, expectedEffort);
+    assert.deepEqual(body.messages.map((item: any) => item.role), ["user"]);
+    assert.ok(!betas.includes("mid-conversation-output-config-2026-07-01"));
+  }
+});
+
 test("Messages keeps a user effort change after outstanding tool results", () => {
   const { body } = buildAnthropicRequest(context({ tools: [tool], input: [
     message("user", "Look it up."),

@@ -126,6 +126,26 @@ test("shared connections can configure one adapter without applying it to other 
   assert.throws(() => validateConfig(c), /claude-messages does not match the model adapter deepseek-chat/);
 });
 
+test("effort updates default on and can be disabled for one deployment alias", () => {
+  const model = { upstream: "a", catalog: "gpt-5.5", model: "deployment" };
+  const c = validateConfig({
+    upstreams: { a: { base_url: "https://example.com/v1" } },
+    models: {
+      original: model,
+      disabled: { ...model, supports_reasoning_effort_updates: false },
+      enabled: { ...model, supports_reasoning_effort_updates: true },
+    },
+  });
+  assert.deepEqual(buildCatalog(c).models.map(entry => [entry.slug, entry.supports_reasoning_effort_updates]), [
+    ["original", true], ["disabled", false], ["enabled", true],
+  ]);
+  for (const invalid of ["false", null, 0]) {
+    assert.throws(() => validateConfig({
+      ...c, models: { invalid: { ...model, supports_reasoning_effort_updates: invalid } },
+    }), /supports_reasoning_effort_updates/);
+  }
+});
+
 test("catalog and adapter share configured efforts while unknown request values reach upstream", () => {
   const c = config();
   c.models.first.reasoning = { default_effort: "low", effort_map: { low: "fast", high: "thorough" } };
@@ -376,6 +396,7 @@ test("curated GPT entries preserve each model's instructions and reasoning choic
     assert.equal(route.profile.id, "gpt-responses");
     assert.deepEqual(entry, {
       ...curated, slug: entry.slug, display_name: entry.slug, priority, visibility: "list", supported_in_api: true,
+      supports_reasoning_effort_updates: true,
     });
   }
   const sol = entries.find(entry => entry.slug === "gpt-6.1-sol")!;
@@ -482,7 +503,7 @@ test("third-party defaults retain the Codex role and provide model-specific Ultr
     }
     assert.deepEqual(getCatalogEntry(key).source, template.source);
     assert.equal(info.default_reasoning_summary, template.model.default_reasoning_summary);
-    assert.equal(info.supports_reasoning_effort_updates, vendor === "Claude");
+    assert.equal(info.supports_reasoning_effort_updates, true);
     assert.equal(info.shell_type, "unified_exec");
     assert.deepEqual(info.service_tiers, []);
     assert.deepEqual(info.additional_speed_tiers, []);
@@ -523,7 +544,7 @@ test("Claude 5.5 catalogs offer thinking efforts and permit an explicit Sonnet n
   for (const entry of buildCatalog(c).models) {
     assert.deepEqual(entry.supported_reasoning_levels.map((level: any) => level.effort), ["low", "medium", "high", "xhigh", "max", "ultra"]);
     assert.equal(entry.default_reasoning_level, "medium");
-    assert.equal(entry.supports_reasoning_effort_updates, entry.slug === "opus");
+    assert.equal(entry.supports_reasoning_effort_updates, true);
   }
   const route = resolveModel(c, "sonnet");
   const { body } = buildAnthropicRequest({
@@ -559,7 +580,7 @@ test("Haiku 5.5 uses adaptive thinking and the shared Claude effort choices", ()
   assert.equal(buildAnthropicRequest({ ...ctx, request: { ...ctx.request, reasoning: { summary: "auto" } } })
     .body.thinking.display, "summarized");
   c.upstreams.anthropic.options = { thinking: { type: "disabled" } };
-  assert.equal(buildCatalog(c).models[0].supports_reasoning_effort_updates, false);
+  assert.equal(buildCatalog(c).models[0].supports_reasoning_effort_updates, true);
   c.models.haiku.options = { thinking: { type: "adaptive" } };
   assert.equal(buildCatalog(c).models[0].supports_reasoning_effort_updates, true);
 });
