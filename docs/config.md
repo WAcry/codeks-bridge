@@ -249,6 +249,8 @@ token 临近过期时自动续期并写回原文件；HTTP 401 可触发一次�
 
 codeks 的 `ultra` 是客户端特殊档位：注入多代理提示词，并优先使用条目的 `multi_agent_reasoning_effort`，未配置时按客户端规则选择 `max` 或其他可用普通档位。GPT 条目保留各自原值；GPT-6.1 Sol 和 Opus 5.5 使用 `xhigh`，Sonnet 5.5、Haiku 5.5 和 DeepSeek Flash 使用 `max`。若显式覆盖 `effort_map` 并提供 `ultra`，映射中还须有一个非 `ultra`/`persistent` 档位指向相同原生值；bridge 据此填写客户端字段，不能表达时明确报错。例如 `ultra: "max"` 与 `max: "max"` 配对。直接 HTTP 请求中的未知 effort 仍按上述规则透传。
 
+GPT-6.3 Astra 的 `persistent` 由 codeks 管理时间预算和提示词。bridge 沿用客户端的原生映射，在请求顶层和逐次更新中都将该档位发为 `disabled`。直接向 bridge 发送此档位只会转换参数。
+
 摘要显示由 codeks 的顶层配置控制，bridge 不强制打开：
 
 ```toml

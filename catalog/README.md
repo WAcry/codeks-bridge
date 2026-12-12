@@ -2,10 +2,11 @@
 
 这里保存运行时使用的完整模型条目。每个文件对应一个受支持的 catalog key；显示别名、连接和实际发给上游的模型名由用户配置。未知 key 直接报错，不使用通用模板猜测模型能力。
 
-GPT 优先使用已审阅的 ChatGPT 订阅 `/models` 快照。当前快照日期为 2026-11-25（UTC），客户端版本为 `0.172.0`。快照缺少 GPT-5.5 和 Daybreak Red，因此这两项使用 Codex [rust-v0.172.0 的公开目录](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/models-manager/models.json)，commit 为 `3d86e43b075adeba2193ec5c22ac92f55afd82e6`。每份 JSON 的 `source` 记录实际来源。运行时使用随 bridge 发布的目录文件。
+GPT 优先使用已审阅的 ChatGPT 订阅 `/models` 快照。GPT-6.3 Astra 使用客户端 `0.177.3` 于 2026-12-12（UTC）取得的快照，其他订阅条目使用客户端 `0.172.0` 于 2026-11-25（UTC）取得的快照。快照缺少 GPT-5.5 和 Daybreak Red，因此这两项使用 Codex [rust-v0.172.0 的公开目录](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/models-manager/models.json)，commit 为 `3d86e43b075adeba2193ec5c22ac92f55afd82e6`。每份 JSON 的 `source` 记录实际来源。运行时使用随 bridge 发布的目录文件。
 
 | Catalog key | 来源条目 | Adapter |
 | --- | --- | --- |
+| `gpt-6.3-astra` | 订阅端点同名条目 | `gpt-responses` |
 | `gpt-6.2-sol` | 订阅端点同名条目 | `gpt-responses` |
 | `gpt-6.2-astra` | 订阅端点同名条目 | `gpt-responses` |
 | `gpt-6-astra` | 订阅端点同名条目 | `gpt-responses` |
@@ -44,6 +45,8 @@ GPT 优先使用已审阅的 ChatGPT 订阅 `/models` 快照。当前快照日�
 `model` 是运行时的唯一模板来源。运行时只展开别名与用户的明确覆盖，不重新生成这些精调内容，也不维护第二套完整上游副本。
 
 ## GPT 条目
+
+GPT-6.3 Astra 沿用订阅目录的 `medium` 和 `unified_exec`。默认工作窗口为 `272000`，最大窗口为 `872000`，支持文本、图片、音频和 Fast。目录保留 `persistent` 的提示词和时间预算。请求中的 `ultra` 对应 `xhigh`，`persistent` 对应 `disabled`。[Codex 0.177.3 的推理强度解析](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/protocol/src/openai_models/reasoning_effort.rs)
 
 每个模型采用所选来源的完整条目，保留提示词、默认与可选 effort、摘要、窗口、输入模态、服务档位、工具和多代理配置。`adjustments` 记录公开审查及相对来源的改动。本地缓存文件的身份标识等外层元数据不会进入目录。订阅条目采用下发的 `unified_exec`。GPT-6.2 Sol、GPT-6.1 Sol 和 GPT-6.1 Terra 的默认工作窗口为 `500000`，最大窗口为 `872000`。GPT-6.2 Astra 的默认工作窗口为 `272000`，最大窗口为 `872000`。GPT-6.2 Sol 和 Astra 的输入声明为文本和图片。
 

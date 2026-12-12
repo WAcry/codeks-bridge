@@ -29,9 +29,11 @@ export function modelProfile(model: ModelConfig): ModelProfile {
   const entry = getCatalogEntry(model.catalog);
   const info = entry.model;
   const levels = info.supported_reasoning_levels.map((level: { effort: string }) => level.effort) as string[];
-  const defaults = entry.effort_map ?? Object.fromEntries(levels.map(level => [
-    level, level === "ultra" ? ultraEffort(info, levels) ?? level : level,
-  ]));
+  const defaults = entry.effort_map ?? Object.fromEntries(levels.map(level => {
+    if (level === "persistent") return [level, "disabled"];
+    if (level === "ultra") return [level, ultraEffort(info, levels) ?? level];
+    return [level, level];
+  }));
   const effort_map = { ...(model.reasoning?.effort_map ?? defaults) };
   const multi_agent_effort = Object.hasOwn(effort_map, "ultra")
     ? Object.keys(effort_map).find(level => level !== "ultra" && level !== "persistent" && effort_map[level] === effort_map.ultra)

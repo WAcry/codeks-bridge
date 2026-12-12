@@ -31,6 +31,39 @@ test("GPT catalog entries record reviewed subscription or public source provenan
   }
 });
 
+test("GPT-6.3 Astra keeps the subscription defaults and resolves special efforts on the wire", () => {
+  const key = "gpt-6.3-astra";
+  const config = validateConfig({
+    upstreams: { test: { base_url: "https://example.com/v1" } },
+    models: { worker: { catalog: key, upstream: "test", model: "deployment/astra" } },
+  });
+  const [entry] = buildCatalog(config).models;
+  assert.equal(entry.default_reasoning_level, "medium");
+  assert.equal(entry.context_window, 272000);
+  assert.equal(entry.max_context_window, 872000);
+  assert.deepEqual(entry.input_modalities, ["text", "image", "audio"]);
+  assert.deepEqual(entry.service_tiers.map((tier: { id: string }) => tier.id), ["priority"]);
+  assert.deepEqual(entry.supported_reasoning_levels.map((level: { effort: string }) => level.effort),
+    ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
+  assert.equal(entry.model_messages.persistent_turn_budget.budget_seconds, 86400);
+  const route = resolveModel(config, "worker");
+  const audio = { type: "input_audio", audio_url: "data:audio/wav;base64,QQ==" };
+  const body = responsesBody({
+    route, signal: new AbortController().signal,
+    request: {
+      model: "worker", reasoning: { effort: "persistent" },
+      input: [
+        { type: "message", role: "user", content: [audio] },
+        { type: "configuration_update", reasoning: { effort: "ultra" } },
+      ],
+    },
+  });
+  assert.equal(body.model, "deployment/astra");
+  assert.equal(body.reasoning.effort, "disabled");
+  assert.deepEqual(body.input[0].content, [audio]);
+  assert.equal(body.input[1].reasoning.effort, "xhigh");
+});
+
 for (const [key, window, tiers] of [
   ["gpt-6.2-sol", 500000, ["priority", "ultrafast"]],
   ["gpt-6.2-astra", 272000, ["priority"]],
