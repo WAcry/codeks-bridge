@@ -64,6 +64,34 @@ test("GPT-6.3 Astra keeps the subscription defaults and resolves special efforts
   assert.equal(body.input[1].reasoning.effort, "xhigh");
 });
 
+test("Persistent uses each alias's configured effort without adding a picker entry", () => {
+  const model = { catalog: "gpt-6.3-astra", upstream: "test", model: "deployment/astra" };
+  const config = validateConfig({
+    upstreams: { test: { base_url: "https://example.com/v1" } },
+    models: {
+      custom: { ...model, reasoning: { effort_map: { medium: "medium", persistent: "xhigh" } } },
+      strongest: { ...model, reasoning: { effort_map: { medium: "medium", persistent: "max" } } },
+      original: model,
+    },
+  });
+  const [custom] = buildCatalog(config).models;
+  assert.deepEqual(custom.supported_reasoning_levels.map((level: { effort: string }) => level.effort),
+    ["medium", "persistent"]);
+  for (const [alias, expected] of [["custom", "xhigh"], ["strongest", "max"], ["original", "disabled"]]) {
+    const route = resolveModel(config, alias);
+    const body = responsesBody({
+      route, signal: new AbortController().signal,
+      request: {
+        model: alias, reasoning: { effort: "disabled" },
+        input: [{ type: "configuration_update", reasoning: { effort: "disabled" } }],
+      },
+    });
+    assert.equal(body.reasoning.effort, expected);
+    assert.equal(body.input[0].reasoning.effort, expected);
+    assert.equal(reasoningEffort(route, "persistent"), expected);
+  }
+});
+
 for (const [key, window, tiers] of [
   ["gpt-6.2-sol", 500000, ["priority", "ultrafast"]],
   ["gpt-6.2-astra", 272000, ["priority"]],

@@ -66,7 +66,11 @@ export function modelProfile(model: ModelConfig): ModelProfile {
 /** Catalog choices are defaults, not a server capability allowlist. */
 export function reasoningEffort(route: ResolvedModel, requested?: string): string {
   const effort = requested ?? route.profile.default_effort;
-  return Object.hasOwn(route.profile.effort_map, effort) ? route.profile.effort_map[effort] : effort;
+  const map = route.profile.effort_map;
+  if (Object.hasOwn(map, effort)) return map[effort];
+  // Codeks sends Persistent as "disabled" in both requests and configuration updates.
+  if (effort === "disabled" && Object.hasOwn(map, "persistent")) return map.persistent;
+  return effort;
 }
 
 /** Codex omits reasoning.summary when its effective setting is none. */
