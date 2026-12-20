@@ -117,8 +117,10 @@ for (const scenario of [
           return;
         }
         assert.equal(requests.length, expectedThoughts.length + 1, "The resumed turn needs only one upstream call");
-        assert.equal(body.messages.at(-1).role, "user");
-        assert.match(JSON.stringify(body.messages.at(-1).content), /NEXT_SYNTHETIC_TURN/);
+        // Codeks appends the resumed turn's effort after the new user message.
+        assert.deepEqual(body.messages.at(-1), { role: "system", content: [], output_config: { effort: "medium" } });
+        assert.equal(body.messages.at(-2).role, "user");
+        assert.match(JSON.stringify(body.messages.at(-2).content), /NEXT_SYNTHETIC_TURN/);
         const expected = expectedThoughts.flatMap((block, index) => [
           ...(index > 0 ? [continuation] : []),
           { role: "assistant", content: [
@@ -126,7 +128,7 @@ for (const scenario of [
             ...(index === expectedThoughts.length - 1 ? [{ type: "text", text: "RECOVERED_RESPONSE" }] : []),
           ] },
         ]);
-        assert.deepEqual(withoutCacheMarkers(body.messages.slice(-expected.length - 1, -1)), expected,
+        assert.deepEqual(withoutCacheMarkers(body.messages.slice(-expected.length - 2, -2)), expected,
           "Resume must restore the exact signed prefix boundaries; this fixture does not simulate signature validation");
         start(res);
         finish(res, "RESUMED_RESPONSE");

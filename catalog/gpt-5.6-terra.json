@@ -1,8 +1,8 @@
 {
   "source": {
     "endpoint": "https://chatgpt.com/backend-api/codex/models",
-    "client_version": "0.172.0",
-    "retrieved": "2026-11-25",
+    "client_version": "0.179.0",
+    "retrieved": "2026-12-20",
     "model": "gpt-5.6-terra"
   },
   "adjustments": [
@@ -43,7 +43,7 @@
     "shell_type": "unified_exec",
     "visibility": "list",
     "supported_in_api": true,
-    "priority": 10,
+    "priority": 11,
     "additional_speed_tiers": [
       "fast"
     ],

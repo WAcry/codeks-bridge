@@ -31,6 +31,15 @@ test("GPT catalog entries record reviewed subscription or public source provenan
   }
 });
 
+test("GPT-6 subscription entries keep both async compaction prompts", () => {
+  for (const key of catalogKeys) {
+    if (!key.startsWith("gpt-6")) continue;
+    const { async_compaction } = getCatalogEntry(key).model.model_messages;
+    assert.match(async_compaction.before_suffix, /\S/, key);
+    assert.match(async_compaction.after_suffix, /\S/, key);
+  }
+});
+
 test("GPT-6.3 Astra keeps the subscription defaults and resolves special efforts on the wire", () => {
   const key = "gpt-6.3-astra";
   const config = validateConfig({

@@ -2,7 +2,7 @@
 
 这里保存运行时使用的完整模型条目。每个文件对应一个受支持的 catalog key；显示别名、连接和实际发给上游的模型名由用户配置。未知 key 直接报错，不使用通用模板猜测模型能力。
 
-GPT 优先使用已审阅的 ChatGPT 订阅 `/models` 快照。GPT-6.3 Astra 使用客户端 `0.177.3` 于 2026-12-12（UTC）取得的快照，其他订阅条目使用客户端 `0.172.0` 于 2026-11-25（UTC）取得的快照。快照缺少 GPT-5.5 和 Daybreak Red，因此这两项使用 Codex [rust-v0.172.0 的公开目录](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/models-manager/models.json)，commit 为 `3d86e43b075adeba2193ec5c22ac92f55afd82e6`。每份 JSON 的 `source` 记录实际来源。运行时使用随 bridge 发布的目录文件。
+GPT 优先使用已审阅的 ChatGPT 订阅 `/models` 快照。当前 13 个同名条目使用客户端 `0.179.0` 于 2026-12-20（UTC）取得的快照。此次快照没有 Daybreak Blue，继续使用客户端 `0.172.0` 于 2026-11-25（UTC）取得的订阅条目。GPT-5.5 和 Daybreak Red 没有对应的订阅条目，使用 Codex [rust-v0.179.0 的公开目录](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/models-manager/models.json)，commit 为 `def35dcf1e9d26e96d542cbe87d9db15d088cb6b`。每份 JSON 的 `source` 记录实际来源。运行时使用随 bridge 发布的目录文件。
 
 | Catalog key | 来源条目 | Adapter |
 | --- | --- | --- |
@@ -46,7 +46,7 @@ GPT 优先使用已审阅的 ChatGPT 订阅 `/models` 快照。GPT-6.3 Astra 使
 
 ## GPT 条目
 
-GPT-6.3 Astra 沿用订阅目录的 `medium` 和 `unified_exec`。默认工作窗口为 `272000`，最大窗口为 `872000`，支持文本、图片、音频和 Fast。目录保留 `persistent` 的提示词和时间预算。请求中的 `ultra` 对应 `xhigh`，`persistent` 对应 `disabled`。[Codex 0.177.3 的推理强度解析](https://github.com/openai/codex/blob/rust-v0.177.3/codex-rs/protocol/src/openai_models/reasoning_effort.rs)
+GPT-6.3 Astra 沿用订阅目录的 `medium` 和 `unified_exec`。默认工作窗口为 `272000`，最大窗口为 `872000`，支持文本、图片、音频和 Fast。目录保留 `persistent` 的提示词和时间预算。请求中的 `ultra` 对应 `xhigh`，`persistent` 对应 `disabled`。[Codex 0.179.0 的推理强度解析](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/protocol/src/openai_models/reasoning_effort.rs)
 
 每个模型采用所选来源的完整条目，保留提示词、默认与可选 effort、摘要、窗口、输入模态、服务档位、工具和多代理配置。`adjustments` 记录公开审查及相对来源的改动。本地缓存文件的身份标识等外层元数据不会进入目录。订阅条目采用下发的 `unified_exec`。GPT-6.2 Sol、GPT-6.1 Sol 和 GPT-6.1 Terra 的默认工作窗口为 `500000`，最大窗口为 `872000`。GPT-6.2 Astra 的默认工作窗口为 `272000`，最大窗口为 `872000`。GPT-6.2 Sol 和 Astra 的输入声明为文本和图片。
 
@@ -56,7 +56,7 @@ GPT-5.5 保留公开源码的窗口、工具模式、多代理和 `comp_hash`，
 
 ## 第三方条目
 
-Claude、DeepSeek 和 Gemini 使用同一份已审阅的 GPT-6.2 Sol 订阅条目作为模板，按各自 JSON 中的 `adjustments` 调整。提示词首句的底层模型身份改为 `Claude model`、`DeepSeek model` 或 `Gemini model`，保留 Codex 的代理角色和其余客户端指令。沿用 `unified_exec`、Responses Lite、Code Mode Only、多代理元数据和 `default_reasoning_summary: "none"`。输入声明保留文本和图片，服务档位仅用标准档。
+Claude、DeepSeek 和 Gemini 使用同一份已审阅的 GPT-6.2 Sol 订阅条目作为模板，按各自 JSON 中的 `adjustments` 调整。提示词首句的底层模型身份改为 `Claude model`、`DeepSeek model` 或 `Gemini model`，保留 Codex 的代理角色和其余客户端指令，包括操作确认规则和异步压缩时的前后提示。沿用 `unified_exec`、Responses Lite、Code Mode Only、多代理元数据和 `default_reasoning_summary: "none"`。输入声明保留文本和图片，服务档位仅用标准档。
 
 | 家族 | 默认工作窗口 | 最大窗口 | 默认值的考虑 |
 | --- | ---: | ---: | --- |
@@ -84,18 +84,18 @@ Gemini 共用原生 `streamGenerateContent` 转换。3.8 Flash、4 Argon 和 4 C
 
 ## 更新流程
 
-先从已取得的 ChatGPT 订阅缓存中提取同名模型条目，在仓库外生成候选，记录端点、客户端版本和日期。审查全部字段和提示词是否适合公开，订阅账号、设备和缓存标识不写入候选。若订阅快照缺少该模型，取得明确版本的 Codex 源码，用导入脚本将同名条目写到独立候选文件。
+先从已取得的 ChatGPT 订阅缓存中提取同名模型条目，在仓库外生成候选，记录端点、客户端版本和日期。审查全部字段和提示词是否适合公开，订阅账号、设备和缓存标识不写入候选。若没有已审阅的同名订阅条目，取得明确版本的 Codex 源码，用导入脚本将同名条目写到独立候选文件。
 
 ```sh
 node scripts/import-catalog.ts \
   --source /path/to/codex/codex-rs/models-manager/models.json \
-  --tag rust-v0.172.0 \
+  --tag rust-v0.179.0 \
   --model gpt-5.5 \
   --output /path/to/review/gpt-5.5.candidate.json
 ```
 
 脚本验证源文件与指定 tag 的内容一致，并记录实际 commit。输出文件必须尚不存在，因此不会覆盖已审阅文件。导入结果默认使用 `gpt-responses`，保留源条目自身的 reasoning 设置，不添加独立的 `effort_map`；第三方条目仍需人工或 Agent 根据模板变化重新精调。
 
-比较候选文件与现有条目，重点审查提示词、Code Mode、Responses Lite、多代理、reasoning、窗口、`comp_hash` 和工具元数据。字段含义或客户端传输行为变化时，应同时核对对应源码。决定采用新版本后，将调整落实到完整条目、更新 `source` 与 `adjustments`，运行项目检查并提交审阅。新增 key 时还需加入 `src/model-catalog.ts` 的有限目录。不要只改生成给客户端的 `models.json`，否则下次展开配置会丢失修改。
+比较候选文件与现有条目，重点审查提示词、Code Mode、Responses Lite、多代理、reasoning、窗口、`comp_hash` 和工具元数据。字段含义或客户端传输行为变化时，应同时核对对应源码。更新 GPT-6.2 Sol 时，同步核对每个第三方条目的完整 `model_messages` 和来源，保留各自的身份与参数。决定采用新版本后，将调整落实到完整条目、更新 `source` 与 `adjustments`，运行项目检查并提交审阅。新增 key 时还需加入 `src/model-catalog.ts` 的有限目录。不要只改生成给客户端的 `models.json`，否则下次展开配置会丢失修改。
 
 所有源文本遵循 OpenAI Codex 的 Apache-2.0 许可，归属说明见根目录 `NOTICE`。

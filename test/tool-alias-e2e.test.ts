@@ -262,10 +262,11 @@ for (const api of ["chat", "messages"] as const) {
       .filter((tool: any) => tool.type === "namespace" && tool.name === "functions")
       .flatMap((namespace: any) => namespace.tools)
       .filter((tool: any) => tool.name === "exec");
-    assert.ok(new Set(declarations.map((tool: any) => tool.description)).size >= 2,
-      "The real client changes exec's nested tool description when switching models");
+    assert.ok(declarations.length > 0, "The switched history retains the nested exec declaration");
     const definitions = api === "chat" ? requests.at(-1).tools.map((entry: any) => entry.function) : requests.at(-1).tools;
-    const exec = definitions.find((tool: any) => tool.name === "functions__exec");
+    const matches = definitions.filter((tool: any) => tool.name === "functions__exec");
+    assert.equal(matches.length, 1, "Switching models must expose exactly one exec definition");
+    const [exec] = matches;
     assert.ok(exec.description.startsWith(declarations.at(-1).description), "Switch-back uses the latest exec definition");
     const calls = delivered.filter(item => item.type === "custom_tool_call");
     assert.equal(calls.length, 2);

@@ -62,15 +62,15 @@ const scenarios: Scenario[] = [
     message: /Synthetic policy block/, errorInfo: "misalignment_policy_violation",
   },
   {
-    name: "HTTP spend limit uses the quota message without retrying",
+    name: "HTTP preserves the organization spend limit without retrying",
     status: 429,
     error: { type: "insufficient_quota", code: "organization_spend_limit_exceeded", message: "Synthetic organization spend limit" },
-    message: /Quota exceeded\. Check your plan and billing details\./, errorInfo: "usage_limit_exceeded",
+    message: /Your API organization has reached its spend limit\./, errorInfo: "organization_spend_limit_exceeded",
   },
   {
-    name: "SSE spend limit uses the quota message without retrying",
+    name: "SSE preserves the project spend limit without retrying",
     error: { code: "project_spend_limit_exceeded", message: "Synthetic project spend limit" },
-    message: /Quota exceeded\. Check your plan and billing details\./, errorInfo: "usage_limit_exceeded",
+    message: /Your API project has reached its spend limit\./, errorInfo: "project_spend_limit_exceeded",
   },
   {
     name: "SSE usage not included uses the plan message without retrying",

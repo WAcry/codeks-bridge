@@ -15,6 +15,9 @@ const run = promisify(execFile);
 const binary = process.env.CODEKS_BIN;
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
 const editedPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNg+M/wHwAEAQH/cetH5QAAAABJRU5ErkJggg==";
+// Codeks keeps the generated PNGs on disk and sends smaller lossless WebP copies.
+const webp = "UklGRhoAAABXRUJQVlA4TA4AAAAvAAAAEM1VICIC0f+IBA==";
+const editedWebp = "UklGRhoAAABXRUJQVlA4TA4AAAAvAAAAEM1VICIC/c+MBA==";
 type Adapter = "claude" | "deepseek";
 
 function token(claims: Record<string, unknown>): string {
@@ -126,8 +129,7 @@ async function scenario(t: TestContext, adapter: Adapter, denied = false): Promi
         assert.equal(body.prompt, imageRequests.length === 1 ? "SYNTHETIC_GENERATE" : "SYNTHETIC_EDIT");
         if (imageRequests.length === 2) {
           assert.equal(body.images.length, 1);
-          assert.match(body.images[0].image_url, /^data:image\/png;base64,/);
-          assert.deepEqual(Buffer.from(body.images[0].image_url.split(",")[1], "base64"), Buffer.from(png, "base64"));
+          assert.equal(body.images[0].image_url, `data:image/webp;base64,${webp}`);
         }
         return Response.json({
           created: 1, background: body.background,
@@ -149,23 +151,24 @@ async function scenario(t: TestContext, adapter: Adapter, denied = false): Promi
       if (denied) {
         assert.equal(modelRequests.length, 2);
         assert.match(JSON.stringify(body.messages), /SYNTHETIC_IMAGE_DENIED/);
-        assert.doesNotMatch(JSON.stringify(body.messages), /data:image\/png;base64,/);
+        assert.doesNotMatch(JSON.stringify(body.messages), /data:image\//);
         return completion(adapter);
       }
       assert.ok(modelRequests.length <= 3);
       const resultId = modelRequests.length === 2 ? "synthetic_generate_exec" : "synthetic_edit_exec";
-      const expectedImage = modelRequests.length === 2 ? png : editedPng;
+      const expectedImage = modelRequests.length === 2 ? webp : editedWebp;
       if (adapter === "claude") {
         const result = body.messages.flatMap((item: any) => item.content)
           .find((block: any) => block.type === "tool_result" && block.tool_use_id === resultId);
         assert.ok(result);
         const image = result.content.find((block: any) => block.type === "image");
         assert.equal(image?.source.type, "base64");
+        assert.equal(image?.source.media_type, "image/webp");
         assert.equal(image?.source.data, expectedImage);
       } else {
         assert.ok(body.messages.some((item: any) => item.role === "tool" && item.tool_call_id === resultId));
         assert.ok(body.messages.some((item: any) => item.role === "user" && Array.isArray(item.content) &&
-          item.content.some((part: any) => part.type === "image_url" && part.image_url.url === `data:image/png;base64,${expectedImage}`)));
+          item.content.some((part: any) => part.type === "image_url" && part.image_url.url === `data:image/webp;base64,${expectedImage}`)));
       }
       const files = (await readdir(join(home, "generated_images"), { recursive: true })).filter(path => path.endsWith(".png"));
       assert.equal(files.length, modelRequests.length - 1, "The client saves each generated image before continuing inference");
