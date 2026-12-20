@@ -29,6 +29,7 @@
 | `gemini-4-carbon` | `gpt-6.2-sol` 订阅条目，经精调 | `gemini-native` |
 | `gemini-4-hydrogen` | `gpt-6.2-sol` 订阅条目，经精调 | `gemini-native` |
 | `gemini-4-neon` | `gpt-6.2-sol` 订阅条目，经精调 | `gemini-native` |
+| `gemini-helium` | `gpt-6.2-sol` 订阅条目，经精调 | `gemini-native` |
 
 每份 JSON 包含：
 
@@ -73,7 +74,7 @@ Fable 5.2 与 Opus 5.5 始终启用 adaptive thinking。Sonnet 5.5 的最低模�
 
 `ultra` 保留 Codex 的自动分工提示词和档位说明：Fable 5.2 与 Opus 5.5 使用原生 `xhigh`，Sonnet 5.5、Haiku 5.5 与 DeepSeek Flash 使用 `max`；各条目的 `multi_agent_reasoning_effort` 与映射一致。
 
-Gemini 共用原生 `streamGenerateContent` 转换。3.8 Flash、4 Argon 和 4 Carbon 默认 `medium`，普通档位为 `low`、`medium`、`high`，`ultra` 映射到原生 `HIGH`。4 Hydrogen 和 4 Neon 默认 `high`，普通档位另含 `xhigh`，`ultra` 映射到原生 `XHIGH`。Gemini 4 各条目的最大窗口由输入和输出共用。3.8 Flash 的最大窗口对应输入上限。所有 Gemini 条目默认使用文字压缩。 [原生 thinking 档位](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking#supported-thinking-levels-by-model) · [Hydrogen 规格](https://aistudio.google.com/docs/models/gemini-4-hydrogen) · [Neon 规格](https://aistudio.google.com/docs/models/gemini-4-neon) · [适配说明](../docs/backends-gemini.md)
+Gemini 共用原生 `streamGenerateContent` 转换。3.8 Flash、4 Argon 和 4 Carbon 默认 `medium`，普通档位为 `low`、`medium`、`high`，`ultra` 映射到原生 `HIGH`。4 Hydrogen、4 Neon 和 Helium 默认 `high`，普通档位另含 `xhigh`，`ultra` 映射到原生 `XHIGH`。Helium 还支持 `minimal`，模板没有这个档位，单独提供说明。Gemini 4 和 Helium 的最大窗口由输入和输出共用。3.8 Flash 的最大窗口对应输入上限。所有 Gemini 条目默认使用文字压缩。 [原生 thinking 档位](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking#supported-thinking-levels-by-model) · [Hydrogen 规格](https://aistudio.google.com/docs/models/gemini-4-hydrogen) · [Neon 规格](https://aistudio.google.com/docs/models/gemini-4-neon) · [Helium 规格](https://docs.cloud.google.com/gemini/platform/models/gemini/helium) · [适配说明](../docs/backends-gemini.md)
 
 这些源模型都明确设置 `supports_search_tool: true`，本目录保持原值。Code Mode Only 如何暴露工具由客户端源码决定，不能因为没有独立的外层 `tool_search` 就把此字段改为 false。网页搜索和图片生成有各自的客户端设置，不通过这个字段控制。
 

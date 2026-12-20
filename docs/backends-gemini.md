@@ -1,6 +1,6 @@
 # Gemini 原生接口
 
-可选目录条目为 `gemini-3.8-flash`、`gemini-4-argon`、`gemini-4-carbon`、`gemini-4-hydrogen` 和 `gemini-4-neon`。它们共用 `gemini-native` adapter，将 Responses 请求转为 `POST <base_url>/models/<model>:streamGenerateContent?alt=sse`，使用原生 `contents` / `parts` 协议。`model` 是实际部署名，`catalog` 选择已审阅的能力与默认值。
+可选目录条目为 `gemini-3.8-flash`、`gemini-4-argon`、`gemini-4-carbon`、`gemini-4-hydrogen`、`gemini-4-neon` 和 `gemini-helium`。它们共用 `gemini-native` adapter，将 Responses 请求转为 `POST <base_url>/models/<model>:streamGenerateContent?alt=sse`，使用原生 `contents` / `parts` 协议。`model` 是实际部署名，`catalog` 选择已审阅的能力与默认值。
 
 ```json
 {
@@ -35,6 +35,11 @@
       "upstream": "gemini",
       "catalog": "gemini-4-neon",
       "model": "gemini-4-neon"
+    },
+    "helium": {
+      "upstream": "gemini",
+      "catalog": "gemini-helium",
+      "model": "gemini-helium"
     }
   }
 }
@@ -48,12 +53,13 @@
 | --- | --- | --- | --- |
 | 3.8 Flash、4 Argon、4 Carbon | `medium` | `LOW`、`MEDIUM`、`HIGH` | `HIGH` |
 | 4 Hydrogen、4 Neon | `high` | `LOW`、`MEDIUM`、`HIGH`、`XHIGH` | `XHIGH` |
+| Helium | `high` | `MINIMAL`、`LOW`、`MEDIUM`、`HIGH`、`XHIGH` | `XHIGH` |
 
-普通档位使用小写键，在请求中转换为 `generationConfig.thinkingConfig.thinkingLevel` 对应的大写值。codeks 的 `ultra` 启用自动分工提示词。目录默认值会显式写入请求，`minimal` 和 `none` 不列入目录。未映射的显式 effort 由上游裁决。 [各模型的原生 thinking 档位](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking#supported-thinking-levels-by-model)
+普通档位使用小写键，在请求中转换为 `generationConfig.thinkingConfig.thinkingLevel` 对应的大写值。codeks 的 `ultra` 启用自动分工提示词。目录默认值会显式写入请求。仅 Helium 列出 `minimal`，所有 Gemini 条目都不列出 `none`。未映射的显式 effort 由上游裁决。 [各模型的原生 thinking 档位](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking#supported-thinking-levels-by-model)
 
 `reasoning.summary` 为 `auto`、`concise` 或 `detailed` 时请求 `includeThoughts: true`，将上游标记 `thought: true` 的文本作为可见摘要。缺省或 `none` 时仍启用 thinking 并保存签名。目录沿用 GPT-6.2 Sol 的摘要默认值 `none`，可在 codeks 中设置 `model_reasoning_summary = "auto"` 打开显示。
 
-默认工作窗口为 `272000`，最大窗口为 `1048576`。Flash 的最大窗口对应输入上限，Gemini 4 则在输入和输出之间共用这一窗口。标准前台生成的输出上限为 `65536` token。Gemini 4 提供更长输出的 long decode 路径，当前 adapter 实现单次前台流式响应。输出预算可从请求或模型配置显式指定，再由原生 options 覆盖。 [Flash 规格](https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash) · [Argon 规格](https://ai.google.dev/gemini-api/docs/models/gemini-4-argon) · [Carbon 规格](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/guides/gemini-4-carbon) · [Hydrogen 规格](https://aistudio.google.com/docs/models/gemini-4-hydrogen) · [Neon 规格](https://aistudio.google.com/docs/models/gemini-4-neon)
+默认工作窗口为 `272000`，最大窗口为 `1048576`。Flash 的最大窗口对应输入上限，Gemini 4 和 Helium 的输入、思考与输出共用这一窗口。标准前台生成的输出上限为 `65536` token。Gemini 4 和 Helium 提供更长输出的 long decode 路径，当前 adapter 实现单次前台流式响应。输出预算可从请求或模型配置显式指定，再由原生 options 覆盖。 [Flash 规格](https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash) · [Argon 规格](https://ai.google.dev/gemini-api/docs/models/gemini-4-argon) · [Carbon 规格](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/guides/gemini-4-carbon) · [Hydrogen 规格](https://aistudio.google.com/docs/models/gemini-4-hydrogen) · [Neon 规格](https://aistudio.google.com/docs/models/gemini-4-neon) · [Helium 规格](https://docs.cloud.google.com/gemini/platform/models/gemini/helium)
 
 ## 消息、工具与图片
 

@@ -134,6 +134,7 @@ for (const [key, defaultEffort, ultra, levels] of [
   ["gemini-4-carbon", "medium", "high", ["low", "medium", "high", "ultra"]],
   ["gemini-4-hydrogen", "high", "xhigh", ["low", "medium", "high", "xhigh", "ultra"]],
   ["gemini-4-neon", "high", "xhigh", ["low", "medium", "high", "xhigh", "ultra"]],
+  ["gemini-helium", "high", "xhigh", ["minimal", "low", "medium", "high", "xhigh", "ultra"]],
 ] as const) {
   test(`${key} keeps the reviewed working budget and exposes native thinking levels`, () => {
     const template = getCatalogEntry("gpt-6.2-sol");
@@ -164,7 +165,11 @@ for (const [key, defaultEffort, ultra, levels] of [
     assert.deepEqual(entry.model_messages, expectedMessages);
     assert.match(entry.model_messages.instructions_template, /^You are Codex, an agent based on Gemini model\./);
     for (const level of entry.supported_reasoning_levels) {
-      assert.deepEqual(level, template.model.supported_reasoning_levels.find((source: { effort: string }) => source.effort === level.effort));
+      if (level.effort === "minimal") {
+        assert.match(level.description, /minimal/i);
+      } else {
+        assert.deepEqual(level, template.model.supported_reasoning_levels.find((source: { effort: string }) => source.effort === level.effort));
+      }
     }
     const route = resolveModel(config, "gemini");
     assert.equal(route.profile.id, "gemini-native");
@@ -178,6 +183,12 @@ for (const [key, defaultEffort, ultra, levels] of [
     const defaults = buildGeminiRequest(context).body.generationConfig;
     assert.deepEqual(defaults.thinkingConfig, { thinkingLevel: defaultEffort.toUpperCase(), includeThoughts: false });
     assert.equal(defaults.maxOutputTokens, undefined);
+    if (key === "gemini-helium") {
+      const minimal = buildGeminiRequest({
+        ...context, request: { ...context.request, reasoning: { effort: "minimal" } },
+      });
+      assert.equal(minimal.body.generationConfig.thinkingConfig.thinkingLevel, "MINIMAL");
+    }
     const { generationConfig } = buildGeminiRequest({
       ...context, request: { ...context.request, reasoning: { effort: "ultra", summary: "auto" }, max_output_tokens: 4096 },
     }).body;
