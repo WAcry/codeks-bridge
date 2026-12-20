@@ -22,7 +22,7 @@ flowchart LR
 
 ## 客户端协议跟随 Codex
 
-优先匹配最新 Codex 的 GPT 默认行为，以 OpenAI 订阅、AWS 和 Azure 的使用场景为基准。当前模型条目使用 Responses Lite，现代条目保留 Code Mode Only 和多代理字段；GPT-5.5 显式启用 Lite，其余工具与多代理元数据仍跟随源条目。目录固定到已审阅的来源版本，不随用户本机二进制或订阅账号变化。
+优先匹配最新 Codex 的 GPT 默认行为，以 OpenAI 订阅、AWS 和 Azure 的使用场景为基准。当前模型条目使用 Responses Lite 和 Code Mode Only，保留各自的多代理配置。目录固定到已审阅的来源版本，不随用户本机二进制或订阅账号变化。
 
 Lite 仍调用 `/responses` 并返回 Responses SSE。完整工具 schema 位于历史中的 `additional_tools` 项，普通函数和 custom 工具归入默认 `functions` namespace。GPT 路径保留这些声明的位置、顺序、schema 和 grammar，并发送 `x-openai-internal-codex-responses-lite: true`。Claude、DeepSeek 与 Gemini 按历史顺序将各批定义合并到顶部，同 namespace 与工具名只保留最新定义，未变的其他成员保留。声明不会变成 user reminder。中途提醒保留所在对话位置；若插在一次完整的工具交换内，则移至该批结果之后，以满足目标协议的配对要求。
 
@@ -32,7 +32,7 @@ Lite 仍调用 `/responses` 并返回 Responses SSE。完整工具 schema 位于
 
 ## 有限目录与显式精调
 
-项目只支持明确列出的模型。`catalog/` 保存每个模型的完整条目及来源。GPT 优先使用经过公开信息审查的 ChatGPT 订阅目录快照，订阅快照缺项时使用对应模型在指定 Codex tag 和 commit 中的公开源码条目。所选来源同时决定提示词、窗口、reasoning、服务档位和工具元数据。GPT-5.5 的 Lite 调整等例外记在相应条目的 `adjustments` 中。订阅条目记录端点、日期和客户端版本。具体来源及审查规则见[模型目录](../catalog/README.md)。
+项目只支持明确列出的模型。`catalog/` 保存每个模型的完整条目及来源。GPT 优先使用经过公开信息审查的 ChatGPT 订阅目录快照，订阅快照缺项时使用对应模型在指定 Codex tag 和 commit 中的公开源码条目。所选来源同时决定提示词、窗口、reasoning、服务档位和工具元数据。相对来源的调整记在相应条目的 `adjustments` 中。订阅条目记录端点、日期和客户端版本。具体来源及审查规则见[模型目录](../catalog/README.md)。
 
 Claude、DeepSeek 与 Gemini 以 GPT-6.2 Sol 的订阅条目为模板。提示词将底层模型身份替换为对应家族（如 `You are Codex, an agent based on Claude model.`），保留 Codex 代理角色及 `As Codex` 人格说明。客户端工具设置沿用模板，包括 `shell_type: "unified_exec"`。目录只声明 adapter 能表达的输入能力，服务档位使用标准档。Reasoning 档位说明参考模板同名档位，原生 effort 映射独立维护。调整逐项记在 `adjustments`，摘要默认值沿用模板的 `none`，展示由客户端配置决定。
 

@@ -7,27 +7,18 @@ import { resolveModel, validateConfig } from "../src/config.ts";
 import { catalogKeys, getCatalogEntry } from "../src/model-catalog.ts";
 import { reasoningEffort } from "../src/profiles.ts";
 
-test("GPT catalog entries record reviewed subscription or public source provenance", () => {
-  const fallback = new Set<string>(["gpt-5.5", "gpt-daybreak-red-latest"]);
+test("GPT catalog entries record reviewed subscription provenance", () => {
   for (const key of catalogKeys) {
     const entry = getCatalogEntry(key);
     if (entry.adapter !== "gpt-responses") continue;
     const { source } = entry;
+    assert.ok("endpoint" in source, key);
+    assert.deepEqual(Object.keys(source).sort(), ["client_version", "endpoint", "model", "retrieved"]);
     assert.equal(source.model, key);
-    if (fallback.has(key)) {
-      assert.ok("repository" in source, key);
-      assert.equal(source.repository, "https://github.com/openai/codex");
-      assert.match(source.tag, /^rust-v\d+\.\d+\.\d+$/);
-      assert.match(source.commit, /^[0-9a-f]{40}$/);
-      assert.equal(source.path, "codex-rs/models-manager/models.json");
-    } else {
-      assert.ok("endpoint" in source, key);
-      assert.deepEqual(Object.keys(source).sort(), ["client_version", "endpoint", "model", "retrieved"]);
-      assert.equal(source.endpoint, "https://chatgpt.com/backend-api/codex/models");
-      assert.match(source.client_version, /^\d+\.\d+\.\d+$/);
-      assert.match(source.retrieved, /^\d{4}-\d{2}-\d{2}$/);
-      assert.equal(entry.model.shell_type, "unified_exec", key);
-    }
+    assert.equal(source.endpoint, "https://chatgpt.com/backend-api/codex/models");
+    assert.match(source.client_version, /^\d+\.\d+\.\d+$/);
+    assert.match(source.retrieved, /^\d{4}-\d{2}-\d{2}$/);
+    assert.equal(entry.model.shell_type, "unified_exec", key);
   }
 });
 
@@ -217,37 +208,29 @@ test("GPT-6.1 Terra keeps its reviewed window and resolves Ultra through xhigh",
   assert.equal(reasoningEffort(route, "ultra"), "xhigh");
 });
 
-test("legacy GPT catalogs retain their protocol, window, and reasoning differences", () => {
-  const cases = [
-    ["gpt-5.5", true, null, 272000, 272000, "2911", "medium", "xhigh"],
-    ["gpt-daybreak-blue-latest", true, "v2", 272000, 872000, "3000", "low", "ultra"],
-    ["gpt-daybreak-red-latest", true, "v2", 372000, 372000, "3000", "medium", "ultra"],
-    ["codex-auto-review", true, "v1", 272000, 872000, "3000", "medium", "max"],
-  ] as const;
+test("Codex Auto Review keeps its hidden subscription profile and reasoning range", () => {
+  const key = "codex-auto-review";
+  const original = getCatalogEntry(key);
+  assert.equal(original.model.visibility, "hide");
   const config = validateConfig({
     upstreams: { test: { base_url: "https://example.com/v1" } },
-    models: Object.fromEntries(cases.map(([key]) => [key, { catalog: key, upstream: "test", model: `deployment/${key}` }])),
+    models: { review: { catalog: key, upstream: "test", model: "review-deployment", visibility: "hide" } },
   });
-  const catalog = buildCatalog(config).models;
-  for (const [key, lite, multiAgent, window, maxWindow, compHash, defaultEffort, highestEffort] of cases) {
-    const entry = catalog.find(entry => entry.slug === key)!;
-    const original = getCatalogEntry(key);
-    if (key === "gpt-5.5") assert.match(original.adjustments.join("\n"), /Responses Lite/);
-    assert.equal(entry.shell_type, "endpoint" in original.source ? "unified_exec" : "shell_command");
-    assert.deepEqual(entry.model_messages, original.model.model_messages);
-    assert.equal(entry.use_responses_lite, lite);
-    assert.equal(entry.tool_mode, key === "gpt-5.5" ? null : "code_mode_only");
-    assert.equal(entry.multi_agent_version, multiAgent);
-    assert.equal(entry.context_window, window);
-    assert.equal(entry.max_context_window, maxWindow);
-    assert.equal(entry.comp_hash, compHash);
-    assert.equal(entry.default_reasoning_level, defaultEffort);
-    assert.equal(entry.supported_reasoning_levels.at(-1).effort, highestEffort);
-    const route = resolveModel(config, key);
-    assert.equal(route.profile.id, "gpt-responses");
-    assert.equal(reasoningEffort(route), defaultEffort);
-    assert.equal(reasoningEffort(route, highestEffort), highestEffort === "ultra" ? "max" : highestEffort);
-  }
+  const [entry] = buildCatalog(config).models;
+  assert.equal(entry.visibility, "hide");
+  assert.deepEqual(entry.model_messages, original.model.model_messages);
+  assert.equal(entry.use_responses_lite, true);
+  assert.equal(entry.tool_mode, "code_mode_only");
+  assert.equal(entry.multi_agent_version, "v1");
+  assert.equal(entry.context_window, 272000);
+  assert.equal(entry.max_context_window, 872000);
+  assert.equal(entry.comp_hash, "3000");
+  assert.equal(entry.default_reasoning_level, "medium");
+  assert.equal(entry.supported_reasoning_levels.at(-1).effort, "max");
+  const route = resolveModel(config, "review");
+  assert.equal(route.profile.id, "gpt-responses");
+  assert.equal(reasoningEffort(route), "medium");
+  assert.equal(reasoningEffort(route, "max"), "max");
 });
 
 test("GPT-Reserve keeps the subscription entry and routes as a hidden alias", () => {
@@ -273,30 +256,28 @@ test("GPT-Reserve keeps the subscription entry and routes as a hidden alias", ()
   assert.equal(reasoningEffort(route), "medium");
 });
 
-test("GPT-5.5 preserves Lite declarations and Responses forwards explicit Daybreak access", () => {
+test("Responses preserves Lite declarations and forwards explicit access programs", () => {
   const config = validateConfig({
     upstreams: { test: { base_url: "https://example.com/v1" } },
-    models: {
-      legacy: { catalog: "gpt-5.5", upstream: "test", model: "legacy-deployment" },
-      modern: { catalog: "gpt-6.1-sol", upstream: "test", model: "modern-deployment" },
-    },
+    models: { worker: { catalog: "gpt-6.1-sol", upstream: "test", model: "worker-deployment" } },
   });
+  const route = resolveModel(config, "worker");
   const tools = [{ type: "function", name: "read", parameters: { type: "object", properties: {} } }];
   const body = responsesBody({
-    route: resolveModel(config, "legacy"), signal: new AbortController().signal,
-    request: { model: "legacy", input: [{ type: "additional_tools", tools }], parallel_tool_calls: false },
+    route, signal: new AbortController().signal,
+    request: { model: "worker", input: [{ type: "additional_tools", tools }], parallel_tool_calls: false },
   });
-  assert.equal(body.model, "legacy-deployment");
+  assert.equal(body.model, "worker-deployment");
   assert.deepEqual(body.input, [{ type: "additional_tools", tools }]);
   assert.equal(body.tools, undefined);
   assert.equal(body.parallel_tool_calls, false);
-  assert.equal(body.reasoning.effort, "medium");
+  assert.equal(body.reasoning.effort, "low");
   for (const cyber of ["daybreak_blue", "daybreak_red"]) {
     const body = responsesBody({
-      route: resolveModel(config, "modern"), signal: new AbortController().signal,
-      request: { model: "modern", input: "Hello", access_programs: { cyber } },
+      route, signal: new AbortController().signal,
+      request: { model: "worker", input: "Hello", access_programs: { cyber } },
     });
     assert.deepEqual(body.access_programs, { cyber });
-    assert.equal(body.model, "modern-deployment");
+    assert.equal(body.model, "worker-deployment");
   }
 });

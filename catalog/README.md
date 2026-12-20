@@ -2,7 +2,7 @@
 
 这里保存运行时使用的完整模型条目。每个文件对应一个受支持的 catalog key；显示别名、连接和实际发给上游的模型名由用户配置。未知 key 直接报错，不使用通用模板猜测模型能力。
 
-GPT 优先使用已审阅的 ChatGPT 订阅 `/models` 快照。当前 13 个同名条目使用客户端 `0.179.0` 于 2026-12-20（UTC）取得的快照。此次快照没有 Daybreak Blue，继续使用客户端 `0.172.0` 于 2026-11-25（UTC）取得的订阅条目。GPT-5.5 和 Daybreak Red 没有对应的订阅条目，使用 Codex [rust-v0.179.0 的公开目录](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/models-manager/models.json)，commit 为 `def35dcf1e9d26e96d542cbe87d9db15d088cb6b`。每份 JSON 的 `source` 记录实际来源。运行时使用随 bridge 发布的目录文件。
+当前 13 个 GPT 条目全部来自已审阅的 ChatGPT 订阅 `/models` 快照，由客户端 `0.179.0` 于 2026-12-20（UTC）取得。每份 JSON 的 `source` 记录实际来源。运行时使用随 bridge 发布的目录文件。
 
 | Catalog key | 来源条目 | Adapter |
 | --- | --- | --- |
@@ -17,9 +17,6 @@ GPT 优先使用已审阅的 ChatGPT 订阅 `/models` 快照。当前 13 个同�
 | `gpt-5.6-sol` | 订阅端点同名条目 | `gpt-responses` |
 | `gpt-5.6-terra` | 订阅端点同名条目 | `gpt-responses` |
 | `gpt-5.6-luna` | 订阅端点同名条目 | `gpt-responses` |
-| `gpt-5.5` | Codex 公开源码同名条目 | `gpt-responses` |
-| `gpt-daybreak-blue-latest` | 订阅端点同名条目 | `gpt-responses` |
-| `gpt-daybreak-red-latest` | Codex 公开源码同名条目 | `gpt-responses` |
 | `codex-auto-review` | 订阅端点同名条目 | `gpt-responses` |
 | `gpt-reserve` | 订阅端点同名条目 | `gpt-responses` |
 | `claude-fable-5-2` | `gpt-6.2-sol` 订阅条目，经精调 | `claude-messages` |
@@ -50,7 +47,7 @@ GPT-6.3 Astra 沿用订阅目录的 `medium` 和 `unified_exec`。默认工作�
 
 每个模型采用所选来源的完整条目，保留提示词、默认与可选 effort、摘要、窗口、输入模态、服务档位、工具和多代理配置。`adjustments` 记录公开审查及相对来源的改动。本地缓存文件的身份标识等外层元数据不会进入目录。订阅条目采用下发的 `unified_exec`。GPT-6.2 Sol、GPT-6.1 Sol 和 GPT-6.1 Terra 的默认工作窗口为 `500000`，最大窗口为 `872000`。GPT-6.2 Astra 的默认工作窗口为 `272000`，最大窗口为 `872000`。GPT-6.2 Sol 和 Astra 的输入声明为文本和图片。
 
-GPT-5.5 保留公开源码的窗口、工具模式、多代理和 `comp_hash`，并按项目约定启用 Responses Lite。两个 Daybreak key 各自有独立条目和路由。GPT-Reserve 使用订阅目录里的回退模型条目。别名的显示名、排序和可见性由配置决定，将 `visibility` 设为 `"hide"` 可在选择器中隐藏它。
+订阅目录仍下发 `gpt-reserve` 和 `codex-auto-review`，并将两者标为隐藏。别名的显示名、排序和可见性由配置决定，将 `visibility` 设为 `"hide"` 可在选择器中隐藏它。
 
 运行时根据 `supported_reasoning_levels` 推导普通档位。客户端的 `ultra` 优先采用条目的 `multi_agent_reasoning_effort`，未设置时选择 `max` 或目录中最后一个普通档位。GPT-6.2 Sol 保留订阅的 Fast 与 Ultrafast，GPT-6.2 Astra 保留 Fast。当前订阅条目省略 `default_service_tier`，包括 GPT-6 Sol 和 GPT-6 Luna。具体服务档位的可用性由部署端点决定。配置示例见 [ChatGPT＋Claude](../examples/chatgpt-claude.json)。
 
@@ -80,7 +77,7 @@ Gemini 共用原生 `streamGenerateContent` 转换。3.8 Flash、4 Argon 和 4 C
 
 这些源模型都明确设置 `supports_search_tool: true`，本目录保持原值。Code Mode Only 如何暴露工具由客户端源码决定，不能因为没有独立的外层 `tool_search` 就把此字段改为 false。网页搜索和图片生成有各自的客户端设置，不通过这个字段控制。
 
-`comp_hash` 与 WebSocket 偏好也保留源条目的值及省略状态。前者标记客户端压缩兼容组，GPT-5.5 为 `"2911"`，其余当前条目为 `"3000"`；bridge 检查点的文字表示使跨目标恢复可行，原生密文是否复用仍由独立策略决定。后者是模型偏好，实际传输受 provider 的 WebSocket 能力开关控制。详见[压缩兼容组](../docs/compaction.md#comp_hash-与原生状态兼容性)和[客户端配置](../docs/config.md#http-发现)。
+`comp_hash` 与 WebSocket 偏好也保留源条目的值及省略状态。前者标记客户端压缩兼容组，当前条目均为 `"3000"`。bridge 检查点的文字表示使跨目标恢复可行，原生密文是否复用仍由独立策略决定。后者是模型偏好，实际传输受 provider 的 WebSocket 能力开关控制。详见[压缩兼容组](../docs/compaction.md#comp_hash-与原生状态兼容性)和[客户端配置](../docs/config.md#http-发现)。
 
 ## 更新流程
 
@@ -90,8 +87,8 @@ Gemini 共用原生 `streamGenerateContent` 转换。3.8 Flash、4 Argon 和 4 C
 node scripts/import-catalog.ts \
   --source /path/to/codex/codex-rs/models-manager/models.json \
   --tag rust-v0.179.0 \
-  --model gpt-5.5 \
-  --output /path/to/review/gpt-5.5.candidate.json
+  --model gpt-6.2-sol \
+  --output /path/to/review/gpt-6.2-sol.candidate.json
 ```
 
 脚本验证源文件与指定 tag 的内容一致，并记录实际 commit。输出文件必须尚不存在，因此不会覆盖已审阅文件。导入结果默认使用 `gpt-responses`，保留源条目自身的 reasoning 设置，不添加独立的 `effort_map`；第三方条目仍需人工或 Agent 根据模板变化重新精调。

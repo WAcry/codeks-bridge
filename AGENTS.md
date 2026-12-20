@@ -14,7 +14,7 @@ codeks-bridge 是给 codeks（openai/codex 的自用 fork）用的本地模型�
 - 私有名称清单在本机的 `~/.config/codeks/private-terms`，和 codeks 共用，不进仓库：每行一个正则，不区分大小写，`#` 开头是注释。提交、推送和开 PR 前运行 `npm run check`，它会用这份清单扫描仓库文件、提交说明和分支名。遇到清单里没有的私有名称，追加进去。
 - 真实上游的地址、密钥和测试配置只放在仓库外（例如 `~/.config/codeks-bridge/`）。测试数据里的 id、签名和密文要换成合成值。
 - 运行时零依赖，只用 Node 内置模块。开发依赖只有 TypeScript 和 Node 类型定义。
-- GPT 目录优先使用已经审阅的 ChatGPT 订阅目录同名条目，保留完整提示词和配置，包括各自的窗口、`shell_type`、reasoning 和服务档位。订阅快照缺少的条目使用对应 Codex 源码目录。GPT-5.5 显式启用 Responses Lite，其他明确例外及公开信息处理记在各条目的 `adjustments` 中。
+- GPT 目录优先使用已经审阅的 ChatGPT 订阅目录同名条目，保留完整提示词和配置，包括各自的窗口、`shell_type`、reasoning 和服务档位。订阅快照缺少的条目使用对应 Codex 源码目录。明确例外及公开信息处理记在各条目的 `adjustments` 中。
 - 第三方模型基于 GPT-6.2 Sol 订阅条目，按模型能力做必要调整。默认工作窗口为 Claude / DeepSeek `400000`、Gemini `272000`，最大窗口保留各自能力上限。沿用模板的 `shell_type` 和 Codex 人格，首句使用对应模型家族加 `model`。清除 GPT 专属的服务档位、访问计划和上架提示。Reasoning 档位说明沿用模板同名档位，与原生 effort 映射分开维护。保留模板的压缩阈值，输出预算仅在上游参数必填时提供默认值。每项调整记在条目的 `adjustments` 中。
 - 只支持 `src/model-catalog.ts` 列出的有限模型。`models.catalog` 选择已审阅条目，显示别名和实际部署名独立；未知 key 明确报错。配置优先表达参数和复用策略，模型名不承担协议检测。共享协议代码只处理共同结构，方言差异归对应 adapter。
 - 源码目录记录 Codex 的 tag 和 commit，订阅快照记录端点、取得日期和客户端版本，不包含账号或设备标识。导入脚本只生成待审阅候选文件，运行时直接使用仓库内条目。更新时复核完整配置及提示词，不能自动覆盖精调结果。

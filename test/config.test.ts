@@ -127,7 +127,7 @@ test("shared connections can configure one adapter without applying it to other 
 });
 
 test("effort updates default on and can be disabled for one deployment alias", () => {
-  const model = { upstream: "a", catalog: "gpt-5.5", model: "deployment" };
+  const model = { upstream: "a", catalog: "gpt-6.2-sol", model: "deployment" };
   const c = validateConfig({
     upstreams: { a: { base_url: "https://example.com/v1" } },
     models: {
