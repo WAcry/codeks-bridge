@@ -20,6 +20,8 @@
 | `codex-auto-review` | 订阅端点同名条目 | `gpt-responses` |
 | `gpt-reserve` | 订阅端点同名条目 | `gpt-responses` |
 | `claude-fable-5-2` | `gpt-6.2-sol` 订阅条目，经精调 | `claude-messages` |
+| `claude-opus-5-6` | `gpt-6.2-sol` 订阅条目，经精调 | `claude-messages` |
+| `claude-sonnet-5-6` | `gpt-6.2-sol` 订阅条目，经精调 | `claude-messages` |
 | `claude-opus-5-5` | `gpt-6.2-sol` 订阅条目，经精调 | `claude-messages` |
 | `claude-sonnet-5-5` | `gpt-6.2-sol` 订阅条目，经精调 | `claude-messages` |
 | `claude-haiku-5-5` | `gpt-6.2-sol` 订阅条目，经精调 | `claude-messages` |
@@ -65,6 +67,8 @@ Claude、DeepSeek 和 Gemini 使用同一份已审阅的 GPT-6.2 Sol 订阅条�
 模板省略了 `auto_compact_token_limit`，第三方条目沿用这一设置。客户端按窗口计算压缩阈值。Claude Messages 要求 `max_tokens`，目录为此提供 `128000` 的默认输出预算。GPT、DeepSeek 和 Gemini 根据请求、模型配置或上游默认值确定输出预算。
 
 依据：[Sonnet 模型规格](https://platform.claude.com/docs/en/models/sonnet-5-5/overview)、[Haiku 模型规格](https://platform.claude.com/docs/en/models/haiku-5-5/overview)、[Messages 必填参数](https://platform.claude.com/docs/en/api/messages/create)、[DeepSeek 模型规格](https://api-docs.deepseek.com/quick_start/pricing/)。这些是第三方精调的依据，`source` 仍记录 Codex 模板来源。
+
+Opus 5.6 和 Sonnet 5.6 暂沿用各自的 5.5 配置，仅更新模型标识和展示信息。
 
 Fable 5.2 按 Claude API 默认使用 `high`，其余 Claude 条目默认使用 `medium`。Claude 目录提供 `low`、`medium`、`high`、`xhigh`、`max` 和客户端 `ultra`。DeepSeek 默认 `high`，目录提供原生 `low`、`high`、`max` 和客户端 `ultra`。[Fable 5.2 规格](https://platform.claude.com/docs/en/models/fable-5-2/overview)、[DeepSeek thinking 参数](https://api-docs.deepseek.com/guides/thinking_mode/)
 

@@ -485,6 +485,8 @@ test("third-party defaults retain the Codex role and provide model-specific Ultr
   const template = getCatalogEntry("gpt-6.2-sol");
   for (const [key, vendor, defaultEffort, ultra, output] of [
     ["claude-fable-5-2", "Claude", "high", "xhigh", 128000],
+    ["claude-opus-5-6", "Claude", "medium", "xhigh", 128000],
+    ["claude-sonnet-5-6", "Claude", "medium", "max", 128000],
     ["claude-opus-5-5", "Claude", "medium", "xhigh", 128000],
     ["claude-sonnet-5-5", "Claude", "medium", "max", 128000],
     ["claude-haiku-5-5", "Claude", "medium", "max", 128000],

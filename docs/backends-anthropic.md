@@ -8,6 +8,8 @@ Claude [目录条目](../catalog/README.md)使用 `claude-messages` adapter，�
 
 相邻同角色消息合并；reasoning、文本和工具调用成为 assistant 内容块，工具输出成为下一条 user 消息中的 `tool_result`。原历史不变。
 
+Opus 5.6 和 Sonnet 5.6 暂按各自的 5.5 配置处理，仅更新模型标识和展示名称。下文关于这两款 5.5 模型的配置也适用于对应的 5.6 条目。
+
 Fable 5.2 默认 effort 为 `high`，其余 Claude 条目为 `medium`。普通映射提供 `low`、`medium`、`high`、`xhigh`、`max` 并保留同名值，使用 adaptive thinking 并写入 `output_config.effort`。codeks 的 `ultra` 注入多代理提示词，并将 Fable 5.2 与 Opus 5.5 的原生 effort 设为 `xhigh`、Sonnet 5.5 与 Haiku 5.5 设为 `max`。
 
 别名允许逐次更新且使用 adaptive thinking 时，bridge 收到 `configuration_update.reasoning.effort` 后，在对应位置插入空内容的 `role: "system"` 消息，在该消息的 `output_config.effort` 中写入映射后的档位，并为本次请求添加 `mid-conversation-output-config-2026-07-01` beta。请求顶层的 effort 保留原值，使更新之前的前缀可以继续命中缓存。更新紧接含新输入的 user 消息时对这次回答生效；在其他位置，从下一条含新输入的 user 消息起生效，并持续到下次调整。仅含 `tool_result` 的消息不算新输入。[Anthropic 逐消息 effort 文档](https://platform.claude.com/docs/en/build-with-claude/effort-per-message)
