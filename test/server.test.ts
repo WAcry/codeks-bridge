@@ -107,6 +107,58 @@ async function post(url: string, body: any, init: RequestInit = {}) {
   return fetch(`${url}/v1/responses`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), ...init });
 }
 
+test("Magpie sends the current effort to Messages without changing direct Claude requests", async t => {
+  const headers: IncomingMessage["headers"][] = [];
+  const { url, seen } = await fixture(t, (_body, req, res) => {
+    headers.push(req.headers);
+    messagesSuccess(res, "Done");
+  }, {}, config => {
+    config.upstreams.local = { gateway: "magpie", base_url: new URL("/v1/", config.upstreams.messages.base_url).href };
+    config.models.local = { ...config.models.claude, upstream: "local", model: "claude/claude-sonnet-5-5" };
+  });
+  const request = {
+    reasoning: { effort: "high" }, instructions: "Be brief.",
+    tools: [{ type: "web_search" }, { type: "function", name: "look_up", parameters: { type: "object" } }],
+    input: [
+      { type: "message", role: "user", content: "First" }, message("One"),
+      { type: "configuration_update", reasoning: { effort: "low" } },
+      { type: "message", role: "user", content: "Second" },
+    ],
+  };
+  for (const [model, thread] of [["local", "parent"], ["local", "child"], ["claude", "parent"]]) {
+    const res = await post(url, { model, ...request }, { headers: {
+      "content-type": "application/json", "session-id": "tree", "thread-id": thread, authorization: "Bearer local-only",
+    } });
+    assert.equal(res.status, 200);
+    assert.equal((await res.json() as any).output[0].content[0].text, "Done");
+  }
+  assert.deepEqual(headers.map(h => h["x-magpie-session"]), ["parent", "child", undefined]);
+  assert.equal(headers[0].authorization, undefined);
+  assert.equal(headers[0]["x-api-key"], undefined);
+  assert.equal(headers[0]["x-magpie-cache-marks"], undefined);
+  assert.equal(headers[0]["user-agent"], "codeks-bridge");
+  const { path, body } = seen[0];
+  assert.equal(path, "/v1/messages");
+  assert.equal(body.model, "claude/claude-sonnet-5-5");
+  assert.equal(body.stream, true);
+  assert.deepEqual(body.tools.map((tool: any) => tool.name), ["look_up"]);
+  assert.equal(body.output_config.effort, "low");
+  assert.deepEqual(body.messages.map((m: any) => m.role), ["user", "assistant", "user"]);
+  assert.equal(seen[1].body.messages.at(-1).content.at(-1).cache_control.ttl, "1h");
+  assert.equal(seen[2].body.output_config.effort, "high");
+  assert.equal(seen[2].body.messages[2].output_config.effort, "low");
+
+  const compact = await post(url, { ...request, model: "local", input: [
+    ...request.input, message("Two"), { type: "compaction_trigger" },
+  ] });
+  assert.equal((await compact.json() as any).output[0].type, "compaction");
+  const summary = seen[3].body;
+  assert.equal(seen[3].path, "/v1/messages");
+  assert.equal(summary.output_config.effort, "low");
+  assert.equal(summary.messages[2].content.at(-1).cache_control.ttl, "1h");
+  assert.equal(summary.messages.at(-1).content.at(-1).cache_control.ttl, "5m");
+});
+
 test("credential preparation failures remain terminal HTTP errors without exposing diagnostics", async (t) => {
   const missingEnv = `SYNTHETIC_MISSING_CREDENTIAL_${process.pid}`;
   assert.equal(process.env[missingEnv], undefined);

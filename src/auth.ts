@@ -8,6 +8,12 @@ const execute = promisify(execFile);
 
 export async function upstreamHeaders(config: UpstreamConfig, api: Api, signal: AbortSignal, clientHeaders?: Headers, fetch: typeof globalThis.fetch = globalThis.fetch): Promise<Headers> {
   const headers = forwardRequestHeaders(clientHeaders, config.auth_header);
+  if (config.gateway === "magpie") {
+    // Magpie groups usage by session-id, which Codeks shares across a tree of agents.
+    const thread = headers.get("thread-id") ?? headers.get("thread_id");
+    if (thread && !headers.has("x-magpie-session")) headers.set("x-magpie-session", thread);
+    headers.set("user-agent", "codeks-bridge");
+  }
   for (const [name, value] of Object.entries(config.headers ?? {})) headers.set(name, value);
   if (!headers.has("content-type")) headers.set("content-type", "application/json");
   if (api === "anthropic" && !headers.has("anthropic-version")) headers.set("anthropic-version", "2023-06-01");

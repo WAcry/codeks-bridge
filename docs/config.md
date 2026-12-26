@@ -63,7 +63,8 @@
 
 | 字段 | 含义 |
 | --- | --- |
-| `base_url` | 包含版本前缀的 HTTP(S) URL；adapter 在其后追加请求路径；ChatGPT 订阅鉴权可省略，使用订阅端点 |
+| `base_url` | 包含版本前缀的 HTTP(S) URL，adapter 在其后追加请求路径。ChatGPT 订阅和 Magpie 可省略 |
+| `gateway` | 设为 `"magpie"` 时使用下文的 Claude Messages 网关设置，不能与 `auth` 一起使用 |
 | `auth` | `{"type":"chatgpt"}` 使用 codeks 的文件登录凭据；可选 `codex_home` 指定登录目录 |
 | `api_key_env` | API key 环境变量名称 |
 | `api_key_command` | 与 `api_key_env` 二选一；argv 数组，程序 stdout 返回当前凭据 |
@@ -75,6 +76,16 @@
 | `adapters` | 按 adapter ID 分组的桥接行为；供使用该连接的模型继承 |
 
 `api_key_command` 不经过 shell，每条上游请求执行一次，最多 30 秒，适合短期凭据。命令错误不会把 stdout/stderr 回传客户端。连接无需 key 的服务时可省略凭据设置。Claude 默认版本 header 为 `anthropic-version: 2023-06-01`。客户端 metadata 默认透传，鉴权使用上游配置；覆盖顺序及必要过滤见 [header 边界](responses-stream.md#header-与转发边界)。
+
+### Magpie
+
+使用自己管理的 [Magpie 网关](https://github.com/yetone/magpie/blob/main/docs/integrating.md)。如果网关已提供你有权使用的 Claude Code 订阅模型，bridge 可以像调用其他 Claude 模型一样使用它们。bridge 不安装或启动 Magpie，不读取、转发或刷新 Claude 登录凭据。请遵守 [Anthropic 对订阅和凭据使用的要求](https://code.claude.com/docs/en/legal-and-compliance#authentication-and-credential-use)，不要用个人订阅为他人提供服务。
+
+1. 在本机运行 Magpie 应用或 `magpie serve`。用 `curl -fsS 'http://127.0.0.1:3425/v1/models?format=text'` 确认网关提供的完整模型 ID。
+2. 复制[示例](../examples/magpie-claude.json)。连接只需 `{ "gateway": "magpie" }`。每个模型的 `catalog` 使用 bridge 的 Claude 条目，`model` 使用网关返回的完整 ID，包含提供方前缀。保留现有 Anthropic API 时，为两条连接使用不同的模型别名。
+3. 需要换端口时显式指定 `base_url`，默认值为 `http://127.0.0.1:3425/v1`。bridge 只在其后追加 `/messages`。本机默认无需密钥。如果网关要求鉴权，使用 `api_key_env` 指向 **Magpie 网关密钥**。
+
+只有显式设置 `gateway` 才启用此模式。它使用 `User-Agent: codeks-bridge`，并将 codeks 的线程 ID 写入 `X-Magpie-Session`，便于在网关中区分共享会话 ID 的主线程和子代理。显式配置的同名 `headers` 优先。网关不可用时直接返回错误。推理强度、缓存和搜索的处理见 [Messages](backends-anthropic.md#magpie)。
 
 ### ChatGPT 订阅
 

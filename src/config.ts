@@ -17,9 +17,10 @@ function strings(value: unknown): value is string[] {
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 export function upstreamBaseUrl(upstream: UpstreamConfig): string {
-  const url = upstream.base_url ?? (upstream.auth?.type === "chatgpt" ? CHATGPT_BASE_URL : undefined);
-  if (!url) fail("upstream base_url is required");
-  return url;
+  if (upstream.base_url != null) return upstream.base_url;
+  if (upstream.gateway === "magpie") return "http://127.0.0.1:3425/v1";
+  if (upstream.auth?.type === "chatgpt") return CHATGPT_BASE_URL;
+  fail("upstream base_url is required");
 }
 
 /** Record provenance, never policy or credentials, in portable history. */
@@ -45,6 +46,8 @@ export function validateConfig(value: unknown): BridgeConfig {
   }
   for (const [name, up] of Object.entries(value.upstreams)) {
     if (!object(up)) fail(`upstream ${name}: expected a connection object`);
+    if (up.gateway !== undefined && up.gateway !== "magpie") fail(`upstream ${name}: unknown gateway`);
+    if (up.gateway && up.auth !== undefined) fail(`upstream ${name}: gateway cannot be combined with auth`);
     if (up.auth !== undefined) {
       if (!object(up.auth) || up.auth.type !== "chatgpt") fail(`upstream ${name}: auth.type must be chatgpt`);
       if (Object.keys(up.auth).some(key => !["type", "codex_home"].includes(key))) fail(`upstream ${name}: unknown ChatGPT auth option`);
@@ -100,6 +103,9 @@ export function validateConfig(value: unknown): BridgeConfig {
       if (r.effort_map !== undefined && (!object(r.effort_map) || !Object.keys(r.effort_map).length || Object.entries(r.effort_map).some(([key, native]) => !key || typeof native !== "string" || !native))) fail(`model ${slug}: effort_map must map effort names to upstream values`);
     }
     const profile = modelProfile(model as ModelConfig);
+    if (value.upstreams[model.upstream].gateway === "magpie" && profile.id !== "claude-messages") {
+      fail(`model ${slug}: the Magpie gateway requires a claude-messages catalog entry`);
+    }
     validateAdapterConfig(model.adapters, `model ${slug}`, profile.id);
     if (Object.hasOwn(profile.effort_map, "ultra") && !profile.multi_agent_effort) fail(`model ${slug}: ultra must map to the same upstream effort as an ordinary level`);
     if (!Object.hasOwn(profile.effort_map, profile.default_effort)) fail(`model ${slug}: default_effort must appear in effort_map`);

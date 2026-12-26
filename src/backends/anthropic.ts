@@ -75,7 +75,10 @@ export function buildAnthropicRequest(context: BackendContext): {
   const updatesDisableThinking = Array.isArray(context.request.input) && context.request.input.some(item =>
     item?.type === "configuration_update" && typeof item.reasoning?.effort === "string" && reasoningEffort(route, item.reasoning.effort) === "none"
   );
-  const nativePerMessage = thinkingType !== "between_tools" && thinkingType !== "disabled" && !updatesDisableThinking;
+  // Magpie reads the top-level effort first. Fold updates into it so the initial
+  // effort does not override later changes when it starts a Claude Code turn.
+  const nativePerMessage = route.upstream.gateway !== "magpie" &&
+    thinkingType !== "between_tools" && thinkingType !== "disabled" && !updatesDisableThinking;
   const request = normalizeToolDeclarations(adaptEffortUpdates(
     context.request, route.profile.model_info.supports_reasoning_effort_updates, nativePerMessage,
   ));

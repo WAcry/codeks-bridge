@@ -16,6 +16,8 @@ npm install -g @wacry/codeks-bridge
 
 GPT 也可使用 ChatGPT 订阅：先运行 `codex login`（已有文件登录可直接复用），再给连接设置 `"auth": { "type": "chatgpt" }`。bridge 自动读取登录凭据和账号 ID、刷新 token，订阅端点可省略。见[订阅配置](docs/config.md#chatgpt-订阅)和[ChatGPT＋Claude 示例](examples/chatgpt-claude.json)。
 
+Claude 可以连接本机已运行的 [Magpie](https://github.com/yetone/magpie)。使用 [Sonnet 和 Opus 示例](examples/magpie-claude.json)，确认模型 ID 与网关目录一致。bridge 只调用 Messages，Claude Code 的登录由用户自行管理。见 [Magpie 配置](docs/config.md#magpie)。
+
 ```sh
 codeks-bridge serve --config /absolute/path/bridge.json
 ```

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateConfig, resolveModel, resolveCompactionModel } from "../src/config.ts";
+import { fileURLToPath } from "node:url";
+import { loadConfig, upstreamBaseUrl, validateConfig, resolveModel, resolveCompactionModel } from "../src/config.ts";
 import { buildCatalog, configSnippet } from "../src/catalog.ts";
 import { upstreamHeaders } from "../src/auth.ts";
 import { reasoningEffort } from "../src/profiles.ts";
@@ -13,6 +14,20 @@ import { resolveClaudeOptions } from "../src/adapter-options.ts";
 const config = () => validateConfig({
   upstreams: { a: { base_url: "https://example.com/v1" } },
   models: { first: { upstream: "a", catalog: "deepseek-flash", model: "deployment-a", context_window: 100000 } },
+});
+
+test("the Magpie example uses local Claude Messages with standalone search off", async () => {
+  const c = await loadConfig(fileURLToPath(new URL("../examples/magpie-claude.json", import.meta.url)));
+  assert.equal(upstreamBaseUrl(c.upstreams.local), "http://127.0.0.1:3425/v1");
+  assert.match(configSnippet(c), /web_search = "disabled"/);
+  for (const { slug } of buildCatalog(c).models) {
+    const route = resolveModel(c, slug);
+    assert.equal(route.profile.id, "claude-messages");
+    assert.equal(route.config.model, `claude/${slug}`);
+  }
+  assert.throws(() => validateConfig({ ...c, upstreams: { local: { gateway: "other" } } }), /gateway/);
+  assert.throws(() => validateConfig({ ...c, upstreams: { local: { gateway: "magpie", auth: { type: "chatgpt" } } } }), /gateway/);
+  assert.throws(() => validateConfig({ ...config(), upstreams: { a: { gateway: "magpie" } } }), /claude-messages/);
 });
 
 test("request body limits accept omitted or positive MiB values and reject unsafe byte counts", () => {

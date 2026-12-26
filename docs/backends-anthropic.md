@@ -2,6 +2,14 @@
 
 Claude [目录条目](../catalog/README.md)使用 `claude-messages` adapter，请求转换为 `POST <base_url>/messages`。官方端点的 `base_url` 为 `https://api.anthropic.com/v1`；默认使用 `x-api-key` 和 `anthropic-version: 2023-06-01`，可通过连接配置覆盖。通过该端点接入 Fable 5.2 时，将模型的 `catalog` 和 `model` 都设为 `claude-fable-5-2`。Claude API 要求工作区具备该模型所需的 30 天数据保留权限，Anthropic 明确授权的例外除外。[Fable 5.2 迁移指南](https://platform.claude.com/docs/en/models/fable-5-2/migration-guide)
 
+## Magpie
+
+[`gateway: "magpie"`](config.md#magpie) 复用同一个 Messages adapter，保留流式工具调用、结果回放和文字压缩。codeks 仍向 bridge 发送 Responses。bridge 直接向 Magpie 发送 Messages，只转换一次。
+
+- **推理强度**。Magpie [优先读取顶层 effort](https://github.com/yetone/magpie/blob/abbe69d7ee5dcd922328745d8811a90b88544da0/internal/gateway/anthropic.go#L681-L719)。例如会话从 High 调到 Low 时，同时发顶层 High 和消息级 Low 会选中 High。启用逐次更新的别名将最后一次更新写到本次请求的顶层，历史记录保持原样。
+- **缓存**。bridge 照常发送下文的断点，默认让 Magpie 管理 Claude Code 的缓存。Magpie 0.1.7762 在混合 TTL 中优先选择 `1h`，所以压缩时的 `5m` 尾块不保证单独生效。连接的 `headers` 可以显式设置 `"X-Magpie-Cache-Marks": "client"`。该模式在打印模式下接管 Claude Code 的缓存位置，工具标记及已运行会话的历史标记可能丢弃，交互模式也有不同限制。可查看响应头 `X-Magpie-Cache-Marks-Dropped`。[Magpie 的客户端标记规则](https://github.com/yetone/magpie/blob/abbe69d7ee5dcd922328745d8811a90b88544da0/docs/subsystems/claude-subscription-bridge.md#client-placed-cache-marks-1717)
+- **搜索**。bridge 不向 Messages 声明托管 WebSearch，Magpie 默认不提供这项工具。示例关闭独立搜索。如果已经配置了 [codeks 的独立搜索](web-search.md)，`web.run` 仍使用单独的搜索连接。
+
 ## 历史与 thinking
 
 开头的 `instructions`、system 和 developer 消息组成顶层 `system`。会话中途的 system/developer 消息留在原位置，转换成 user 文本中的 `<system-reminder>`。新指令不会搬到会话顶部，因此已有前缀稳定；这保留时间顺序，但不具有原生 system 角色的优先级。
@@ -12,7 +20,7 @@ Opus 5.6 和 Sonnet 5.6 暂按各自的 5.5 配置处理，仅更新模型标识
 
 Fable 5.2 默认 effort 为 `high`，其余 Claude 条目为 `medium`。普通映射提供 `low`、`medium`、`high`、`xhigh`、`max` 并保留同名值，使用 adaptive thinking 并写入 `output_config.effort`。codeks 的 `ultra` 注入多代理提示词，并将 Fable 5.2 与 Opus 5.5 的原生 effort 设为 `xhigh`、Sonnet 5.5 与 Haiku 5.5 设为 `max`。
 
-别名允许逐次更新且使用 adaptive thinking 时，bridge 收到 `configuration_update.reasoning.effort` 后，在对应位置插入空内容的 `role: "system"` 消息，在该消息的 `output_config.effort` 中写入映射后的档位，并为本次请求添加 `mid-conversation-output-config-2026-07-01` beta。请求顶层的 effort 保留原值，使更新之前的前缀可以继续命中缓存。更新紧接含新输入的 user 消息时对这次回答生效；在其他位置，从下一条含新输入的 user 消息起生效，并持续到下次调整。仅含 `tool_result` 的消息不算新输入。[Anthropic 逐消息 effort 文档](https://platform.claude.com/docs/en/build-with-claude/effort-per-message)
+除上述 Magpie 模式外，别名允许逐次更新且使用 adaptive thinking 时，bridge 收到 `configuration_update.reasoning.effort` 后，在对应位置插入空内容的 `role: "system"` 消息，在该消息的 `output_config.effort` 中写入映射后的档位，并为本次请求添加 `mid-conversation-output-config-2026-07-01` beta。请求顶层的 effort 保留原值，使更新之前的前缀可以继续命中缓存。更新紧接含新输入的 user 消息时对这次回答生效；在其他位置，从下一条含新输入的 user 消息起生效，并持续到下次调整。仅含 `tool_result` 的消息不算新输入。[Anthropic 逐消息 effort 文档](https://platform.claude.com/docs/en/build-with-claude/effort-per-message)
 
 Fable 5.2 与 Opus 5.5 始终启用 adaptive thinking。Sonnet 5.5 的最低模式是 `between_tools`，关闭回复前的思考，但仍在工具之间返回带签名的进度说明。这些模型都拒绝 `thinking.type: "disabled"`，因此目录不把 `none` 作为可选档位。连接或模型的原生 `options.thinking.type` 设置为 `between_tools` 或 `disabled` 时，bridge 将最后一条 effort 更新映射到当前请求顶层的 `output_config.effort`，显式的原生 options 仍然优先。Sonnet 的 `between_tools` 只接受 `high` 或以下 effort，且 `thinking` 对象中不能附带 `display`、`budget_tokens` 等字段。[官方 thinking 规则](https://platform.claude.com/docs/en/build-with-claude/thinking)、[Sonnet 5.5 变更说明](https://platform.claude.com/docs/en/models/sonnet-5-5/whats-new-sonnet-5-5)
 

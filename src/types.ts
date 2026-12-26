@@ -12,7 +12,9 @@ export interface AdapterConfig {
   "claude-messages"?: Partial<ClaudeMessagesOptions>;
 }
 export interface UpstreamConfig {
-  /** ChatGPT subscription auth supplies its native endpoint by default. */
+  /** The local Magpie gateway serves Claude through its Messages endpoint. */
+  gateway?: "magpie";
+  /** ChatGPT auth and Magpie supply default endpoints. */
   base_url?: string;
   auth?: ChatgptAuthConfig;
   api_key_env?: string;
