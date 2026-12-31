@@ -47,7 +47,8 @@ export function modelProfile(model: ModelConfig): ModelProfile {
     if (!Object.hasOwn(effort_map, info.default_reasoning_level)) info.default_reasoning_level = Object.keys(effort_map)[0];
   }
   if (model.reasoning?.default_effort !== undefined) info.default_reasoning_level = model.reasoning.default_effort;
-  info.supports_reasoning_effort_updates = model.supports_reasoning_effort_updates ?? true;
+  info.supports_reasoning_effort_updates =
+    model.supports_reasoning_effort_updates ?? info.supports_reasoning_effort_updates ?? false;
   if (model.context_window !== undefined) info.context_window = info.max_context_window = model.context_window;
   if (model.input_modalities !== undefined) info.input_modalities = [...model.input_modalities];
   if (model.service_tiers !== undefined) {

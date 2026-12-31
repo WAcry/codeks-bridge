@@ -4,12 +4,16 @@ bridge 能识别的 reasoning 默认只恢复给产生它的目标，配置可�
 
 ## 会话中的 effort 调整
 
-每个模型别名的 `supports_reasoning_effort_updates` 默认是 `true`。支持该能力的 codeks 在普通回合或 `thread/sample` 中保留请求顶层的 effort，把后续调整写入 `input` 中的 `configuration_update.reasoning.effort`。
+`supports_reasoning_effort_updates` 优先使用模型别名的显式设置。未设置时沿用目录条目的值，条目缺少该字段时默认关闭。
+
+从 0.0.43 起，GPT 按各自的订阅快照决定默认值。当前 GPT-6 系列默认开启，GPT-5.6 系列、`gpt-reserve` 和 `codex-auto-review` 默认关闭。使用这些默认关闭的条目时，如果部署支持逐次更新，可以在别名上显式设置 `true` 来保留之前的行为。Claude、Gemini 和 DeepSeek 沿用 GPT-6.2 Sol 模板的 `true`。
+
+开启后，支持该能力的 codeks 在普通回合或 `thread/sample` 中保留请求顶层的 effort，把后续调整写入 `input` 中的 `configuration_update.reasoning.effort`。
 
 - GPT Responses 按模型的 `reasoning.effort_map` 映射每个更新，保留其位置及其他字段。Claude 的 adaptive thinking 默认使用 Messages API 的逐消息 effort，已有输入前缀可继续用于缓存。[Magpie](backends-anthropic.md#magpie) 使用本次请求的最新顶层强度。[Claude 历史与 thinking](backends-anthropic.md#历史与-thinking)
 - Gemini、DeepSeek 和使用 `between_tools` 或 `disabled` thinking 的 Claude 将最后一条 effort 更新映射为本次上游请求的顶层强度。Claude 的历史更新映射到 `none` 时也这样处理，因为关闭 thinking 需要修改请求级参数。显式配置的原生 `options` 仍按各适配器的优先级生效。
 
-将某个别名设为 `false` 后，bridge 在目录中关闭该别名的逐次更新。处理带有旧更新的会话时，bridge 忽略历史中的 effort 调整，采用客户端请求顶层的 effort。
+逐次更新关闭时，bridge 在目录中为该别名声明 `false`。处理带有旧更新的会话时，bridge 忽略历史中的 effort 调整，采用客户端请求顶层的 effort。
 
 与支持自定义目录逐消息更新的 codeks 配套使用时，先升级 bridge。通过 `model_catalog_json` 读取静态目录的安装还需重新导出目录；通过 `model_catalog_url` 的安装由客户端刷新目录。
 

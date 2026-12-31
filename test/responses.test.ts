@@ -288,6 +288,25 @@ test("Responses maps effort updates in place and keeps the request-level effort"
   assert.equal(update.reasoning.effort, "low");
 });
 
+test("Responses honors disabled catalog defaults and explicit opt-ins when replaying effort updates", () => {
+  const message = { type: "message", role: "user", content: "Continue." };
+  const update = { type: "configuration_update", reasoning: { effort: "low" } };
+  for (const catalog of ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-reserve", "codex-auto-review"]) {
+    const model = { ...config.models.test, catalog };
+    const aliases = validateConfig({
+      ...config, models: { original: model, enabled: { ...model, supports_reasoning_effort_updates: true } },
+    });
+    for (const alias of ["original", "enabled"]) {
+      const body = responsesBody(context({
+        route: resolveModel(aliases, alias),
+        request: { model: alias, reasoning: { effort: "medium" }, input: [message, update] },
+      }));
+      assert.equal(body.reasoning.effort, "medium", catalog);
+      assert.deepEqual(body.input, alias === "enabled" ? [message, update] : [message], catalog);
+    }
+  }
+});
+
 test("Responses aliases with updates disabled retain other settings from replayed updates", () => {
   const route = resolveModel(validateConfig({
     ...config, models: { test: { ...config.models.test, supports_reasoning_effort_updates: false } },

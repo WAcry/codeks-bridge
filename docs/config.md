@@ -164,7 +164,7 @@ token 临近过期时自动续期并写回原文件；HTTP 401 可触发一次�
 | `input_modalities` | 可选，覆盖条目中的 `text`/`image`/`audio` 能力声明 |
 | `service_tiers` | 可选，完整替换客户端可选服务档位；每项为 `{id, name, description}`，`[]` 清空额外档位 |
 | `reasoning` | 默认 effort 及其到原生值的映射 |
-| `supports_reasoning_effort_updates` | 布尔值，默认 `true`，允许 codeks 在会话中逐次更新此别名的 effort。设为 `false` 时使用请求顶层的 effort |
+| `supports_reasoning_effort_updates` | 布尔值，控制 codeks 能否在会话中逐次更新此别名的 effort。省略时沿用目录条目，条目未声明时为 `false`。关闭后使用请求顶层的 effort |
 | `replay` | reasoning、原生压缩的允许来源，以及未识别历史状态的处理方式 |
 | `compaction` | 压缩方式、执行模型，以及本目标是否接收原生压缩 |
 | `options` | 原生请求参数，覆盖上游级 options |

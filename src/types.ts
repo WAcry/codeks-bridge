@@ -39,7 +39,7 @@ export interface ModelConfig {
   context_window?: number;
   max_output_tokens?: number;
   input_modalities?: ("text" | "image" | "audio")[];
-  /** Advertise and apply reasoning effort updates for this alias. Defaults to true. */
+  /** Override the catalog entry's reasoning effort updates for this alias. Missing catalog values default to false. */
   supports_reasoning_effort_updates?: boolean;
   /** Replace advertised service tiers; an empty list removes tier choices. */
   service_tiers?: { id: string; name: string; description: string; [key: string]: unknown }[];

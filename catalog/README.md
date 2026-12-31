@@ -44,6 +44,8 @@
 
 `model` 是运行时的唯一模板来源。运行时只展开别名与用户的明确覆盖，不重新生成这些精调内容，也不维护第二套完整上游副本。
 
+`supports_reasoning_effort_updates` 表示 bridge 能接受 codeks 的逐次推理强度更新。GPT 保留各自的订阅快照值，Claude、DeepSeek 和 Gemini 沿用 GPT-6.2 Sol 的 `true`。更新模板时一并核对该字段。别名可显式覆盖目录值，详见[更新规则与协议转换](../docs/reasoning.md#会话中的-effort-调整)。
+
 ## GPT 条目
 
 GPT-6.3 Astra 沿用订阅目录的 `medium` 和 `unified_exec`。默认工作窗口为 `272000`，最大窗口为 `872000`，支持文本、图片、音频和 Fast。目录保留 `persistent` 的提示词和时间预算。请求中的 `ultra` 对应 `xhigh`，`persistent` 对应 `disabled`。[Codex 0.179.0 的推理强度解析](https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/protocol/src/openai_models/reasoning_effort.rs)

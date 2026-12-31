@@ -141,18 +141,19 @@ test("shared connections can configure one adapter without applying it to other 
   assert.throws(() => validateConfig(c), /claude-messages does not match the model adapter deepseek-chat/);
 });
 
-test("effort updates default on and can be disabled for one deployment alias", () => {
+test("aliases can enable or disable effort updates independently of the catalog default", () => {
   const model = { upstream: "a", catalog: "gpt-6.2-sol", model: "deployment" };
   const c = validateConfig({
     upstreams: { a: { base_url: "https://example.com/v1" } },
     models: {
       original: model,
       disabled: { ...model, supports_reasoning_effort_updates: false },
-      enabled: { ...model, supports_reasoning_effort_updates: true },
+      legacy: { ...model, catalog: "gpt-5.6-sol" },
+      enabled: { ...model, catalog: "gpt-5.6-sol", supports_reasoning_effort_updates: true },
     },
   });
   assert.deepEqual(buildCatalog(c).models.map(entry => [entry.slug, entry.supports_reasoning_effort_updates]), [
-    ["original", true], ["disabled", false], ["enabled", true],
+    ["original", true], ["disabled", false], ["legacy", false], ["enabled", true],
   ]);
   for (const invalid of ["false", null, 0]) {
     assert.throws(() => validateConfig({
@@ -411,7 +412,6 @@ test("curated GPT entries preserve each model's instructions and reasoning choic
     assert.equal(route.profile.id, "gpt-responses");
     assert.deepEqual(entry, {
       ...curated, slug: entry.slug, display_name: entry.slug, priority, visibility: "list", supported_in_api: true,
-      supports_reasoning_effort_updates: true,
     });
   }
   const sol = entries.find(entry => entry.slug === "gpt-6.1-sol")!;
