@@ -6,6 +6,7 @@ import { reasoningSummaryRequested } from "./profiles.ts";
 import { BridgeError, ResponsesIncompleteError, ResponsesStreamError, transportError, UpstreamHttpError } from "./errors.ts";
 import { ResponseWriter, usageJson } from "./writer.ts";
 import { runResponses } from "./backends/responses.ts";
+import { standardResponsesRequest } from "./backends/responses-lite.ts";
 import { runAnthropic } from "./backends/anthropic.ts";
 import { runDeepSeek } from "./backends/deepseek.ts";
 import { runGemini } from "./backends/gemini.ts";
@@ -130,16 +131,22 @@ export function createBridgeServer(value: BridgeConfig, options: BridgeServerOpt
       // Restore history for the actual consumer before materializing any handoffs.
       const route = compacting ? resolveCompactionModel(config, caller) : caller;
       // A distinct alias selects its own effort preset, even for the same deployment.
-      const executionRequest = route.slug === caller.slug ? request : {
-        ...adaptEffortUpdates(request, false), model: route.slug,
-        reasoning: { ...request.reasoning, effort: route.profile.default_effort },
+      const standardCaller = caller.profile.model_info.use_responses_lite === false;
+      const standard = standardCaller || route.profile.model_info.use_responses_lite === false;
+      const liteHeader = "x-openai-internal-codex-responses-lite";
+      if (standard) requestHeaders.delete(liteHeader);
+      // Normalize before building a delegated checkpoint so its recipe uses the same inventory.
+      const projected = compacting && standard ? standardResponsesRequest(request, !standardCaller) : request;
+      const executionRequest = route.slug === caller.slug ? projected : {
+        ...adaptEffortUpdates(projected, false), model: route.slug,
+        reasoning: { ...projected.reasoning, effort: route.profile.default_effort },
       };
-      const responsesLite = req.headers["x-openai-internal-codex-responses-lite"] === "true" ||
-        (Array.isArray(request.input) && request.input.some((item) => item.type === "additional_tools"));
+      const responsesLite = !standard && (requestHeaders.get(liteHeader) === "true" ||
+        (Array.isArray(request.input) && request.input.some((item) => item.type === "additional_tools")));
       exchange?.routed(route, responsesLite);
       const backend = BACKENDS[route.profile.id];
       const streaming = request.stream === true;
-      writer = new ResponseWriter(streaming ? res : { write() {} }, {
+      writer = new ResponseWriter(streaming ? res : undefined, {
         model: request.model, showSummary: reasoningSummaryRequested(request),
         onEvent: options.onResponseEvent ? event => options.onResponseEvent!(request, event) : undefined,
       });

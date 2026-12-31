@@ -1,5 +1,6 @@
 import { decodeCompaction, decodeReasoning, type CompactionCarrier, type StatePayload } from "./carrier.ts";
 import { BridgeError } from "./errors.ts";
+import { copyJson } from "./json.ts";
 import { SUMMARY_PREFIX } from "./prompts.ts";
 import { translateToolHistory } from "./tool-history.ts";
 import type { ResolvedModel, ResponsesRequest } from "./types.ts";
@@ -30,7 +31,7 @@ export function restoresNativeCompaction(carrier: CompactionCarrier, route: Reso
     carrier.native.format === route.profile.native_compaction_format;
 }
 
-/** Selects model-specific opaque state without changing the stored history. */
+/** Select model-specific state and isolate all mutable containers from the stored history. */
 export function prepareHistory(input: ResponsesRequest["input"], route: ResolvedModel,
   beforeTools?: (items: Record<string, any>[]) => Record<string, any>[]): Record<string, any>[] {
   if (typeof input === "string") {
@@ -38,7 +39,6 @@ export function prepareHistory(input: ResponsesRequest["input"], route: Resolved
   }
   if (input === undefined) return [];
   if (!Array.isArray(input)) throw new BridgeError("input must be a string or an array of items");
-  rejectUnrecognizedState(input, route);
 
   const result: Record<string, any>[] = [];
   let toolSegmentStart = 0;
@@ -50,13 +50,14 @@ export function prepareHistory(input: ResponsesRequest["input"], route: Resolved
     }
   };
   const unrecognized = (item: Record<string, any>) => {
+    if (route.replay.unrecognized === "error") throw new BridgeError(`Unrecognized ${item.type} history item; replay.unrecognized is set to error`);
     if (route.replay.unrecognized === "passthrough") result.push(item);
   };
   for (const original of input) {
     if (!original || typeof original !== "object" || Array.isArray(original)) {
       throw new BridgeError("Each input item must be an object");
     }
-    const item = structuredClone(original);
+    const item = copyJson(original);
     if (item.type === "bridge_reasoning") {
       throw new BridgeError("Internal reasoning items cannot be supplied as request history");
     }

@@ -1,8 +1,9 @@
 // Inspector controller: polling the bridge, offline import, top bar, list and detail wiring.
-import { h, btn, fill, download, fmtBytes, fmtDateTime, toast } from './dom.js';
+import { h, btn, fill, download, fmtBytes, fmtDateTime, fmtDur, fmtInt, shortId, toast } from './dom.js';
 import { api, ApiError, getToken, setToken, parseExport, exportDoc, stamp } from './api.js';
 import { ExchangeList, FILTER_CHIPS, byNewest } from './list.js';
 import { DetailView } from './detail.js';
+import { summarize, formatRate } from './metrics.js';
 
 const POLL_MS = 1500;
 const ACTIVE_DETAIL_MS = 2000;
@@ -28,6 +29,7 @@ const store = {
   map: new Map(),        // id -> Summary (offline: Detail)
   cache: new Map(),      // id -> {rev, detail, at}
   selected: null,
+  thread: null,
   selectToken: 0,
   generation: 0,        // Invalidates async work when the data source is replaced or reset.
   conn: 'connecting',    // 'ok' | 'down' | 'auth' | 'forbidden' | 'connecting'
@@ -37,7 +39,8 @@ const store = {
   authOpen: false,
 };
 
-const list = new ExchangeList($('list'), $('list-info'), { onSelect: (id) => select(id) });
+const narrow = matchMedia('(max-width: 820px)');
+const list = new ExchangeList($('list'), $('list-info'), { onSelect: (id) => select(id, { scroll: true }) });
 list.rerender = () => renderList();
 
 const detail = new DetailView($('detail'), {
@@ -48,6 +51,14 @@ const detail = new DetailView($('detail'), {
   summary: (id) => store.map.get(id) ?? store.cache.get(id)?.detail ?? null,
   getDetail: (id) => getDetail(id),
   refresh: () => refreshSelected(true),
+  filterThread: (id) => {
+    store.thread = id;
+    list.collapsed.delete(id);
+    resetFilters(false);
+    showList();
+    if (!list.order.includes(store.selected) && list.order.length) select(list.order[0], { open: false });
+    list.scrollToSelected();
+  },
 });
 
 // ---------- data access ----------
@@ -78,11 +89,34 @@ async function getDetail(id, fresh = false) {
   return d;
 }
 
-async function select(id, { scroll = false } = {}) {
+function showList() {
+  document.body.classList.remove('show-detail');
+  $('list').focus({ preventScroll: true });
+}
+
+function renderPosition() {
+  const i = list.order.indexOf(store.selected);
+  $('record-nav').hidden = !store.selected;
+  $('position').textContent = i < 0 ? '当前记录不在可见列表中' : `第 ${i + 1} / ${list.order.length} 条`;
+  $('prev').disabled = i <= 0;
+  $('next').disabled = !list.order.length || i === list.order.length - 1;
+  $('next').textContent = i < 0 ? '查看首条' : '下一条';
+}
+
+$('back').addEventListener('click', () => { showList(); list.scrollToSelected(); });
+$('prev').addEventListener('click', () => select(list.neighbor(-1), { scroll: true }));
+$('next').addEventListener('click', () => select(list.neighbor(1), { scroll: true }));
+
+async function select(id, { scroll = false, open = true } = {}) {
   if (!id) return;
   store.selected = id;
   list.setSelected(id);
   if (scroll) list.scrollToSelected();
+  renderPosition();
+  if (open && narrow.matches) {
+    document.body.classList.add('show-detail');
+    if (!document.activeElement?.closest('#record-nav')) $('back').focus();
+  }
   history.replaceState(null, '', `#${encodeURIComponent(id)}`);
   const token = ++store.selectToken;
   const generation = store.generation;
@@ -177,9 +211,9 @@ function applyList(r) {
   store.rev = missing ? 0 : r.rev;
   renderList();
   if (!store.selected && store.map.size) {
-    const want = decodeURIComponent(location.hash.slice(1));
-    const first = store.map.has(want) ? want : [...store.map.values()].sort(byNewest)[0].id;
-    select(first, { scroll: true });
+    const want = hashId();
+    const first = store.map.has(want) ? want : list.order[0];
+    select(first, { scroll: true, open: first === want });
   }
 }
 
@@ -192,10 +226,16 @@ function resetLive(message) {
 }
 
 function invalidateSource() {
+  store.thread = null;
+  list.collapsed.clear();
+  list.setSelected(null);
+  document.body.classList.remove('show-detail');
   store.generation++;
   store.selectToken++;
   store.busy = null;
   store.cache.clear();
+  detail.states.clear();
+  detail.diffSel.clear();
   detail.clear('加载中…');
 }
 
@@ -321,18 +361,31 @@ $('clear').addEventListener('click', async () => {
   } catch (e) { if (generation === store.generation) { handleError(e); toast(`清空失败：${e.message}`, true); } }
 });
 
-$('export-all').addEventListener('click', async () => {
+async function exportRecords(filtered) {
+  const rows = filtered ? list.filtered : [...store.map.values()];
+  if (filtered && !rows.length) return;
+  const generation = store.generation;
   try {
     if (store.mode === 'offline') {
-      download(`codeks-bridge-capture-${stamp()}.json`, JSON.stringify(exportDoc([...store.map.values()].sort(byNewest).reverse())));
+      download(`codeks-bridge-capture-${stamp()}.json`, JSON.stringify(exportDoc([...rows].sort(byNewest).reverse())));
       return;
     }
     toast('正在导出…');
-    const res = await api('export', { raw: true });
+    const res = await api('export', filtered ? {
+      raw: true, method: 'POST', json: { ids: rows.map(r => r.id), started_at: store.startedAt },
+    } : { raw: true });
     const name = /filename="?([^";]+)"?/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? `codeks-bridge-capture-${stamp()}.json`;
-    download(name, await res.blob());
-  } catch (e) { handleError(e); toast(`导出失败：${e.message}`, true); }
-});
+    const blob = await res.blob();
+    if (generation === store.generation) download(name, blob);
+  } catch (e) {
+    if (generation !== store.generation) return;
+    if ([0, 401, 403].includes(e.status)) handleError(e);
+    const reason = e.status === 409 ? '记录已变化，请刷新后重试' : e.status === 413 ? '选择过多，请缩小筛选范围' : e.message;
+    toast(`导出失败：${reason}`, true);
+  }
+}
+$('export-all').addEventListener('click', () => exportRecords(false));
+$('export-results').addEventListener('click', () => exportRecords(true));
 
 // ---------- import / offline ----------
 
@@ -363,9 +416,8 @@ function enterOffline(doc, name) {
   $('banner').hidden = true;
   renderTop();
   renderList();
-  const first = [...store.map.values()].sort(byNewest)[0];
-  if (first) select(first.id, { scroll: true });
-  else detail.clear('导入文件里没有记录。');
+  if (list.order.length) select(list.order[0], { scroll: true, open: false });
+  else detail.clear(store.map.size ? '没有匹配筛选条件的记录。' : '导入文件里没有记录。');
 }
 
 $('live').addEventListener('click', () => {
@@ -403,9 +455,43 @@ function emptyText() {
 }
 
 function renderList() {
-  list.render(store.map, { filter: $('filter').value, chips: prefs.chips, group: prefs.group, empty: emptyText() });
-  if (!store.selected && !store.map.size) detail.clear(store.mode === 'offline' ? '导入文件里没有记录。' : '在左侧选择一条记录。');
+  const filter = $('filter').value;
+  list.render(store.map, { filter, chips: prefs.chips, group: prefs.group, empty: emptyText(), sort: $('sort').value, thread: store.thread });
+  const scoped = Boolean(filter.trim() || store.thread || FILTER_CHIPS.some(([key]) => prefs.chips[key]));
+  $('scope').hidden = !store.thread;
+  $('scope').textContent = store.thread ? `线程 ${shortId(store.thread)} ×` : '';
+  $('scope').title = store.thread ? `移除线程筛选 ${store.thread}` : '';
+  $('reset').disabled = !scoped && $('sort').value === 'newest';
+  $('export-results').disabled = !scoped || !list.filtered.length;
+  const { attention, cache, medianMs, active } = summarize(list.filtered);
+  const metric = (name, text, title, cls = '') => h('div', { title },
+    h('span', null, name), h('strong', { class: cls }, text));
+  $('metrics').hidden = !store.map.size;
+  fill($('metrics'),
+    metric('缓存命中', formatRate(cache?.rate), cache
+      ? `${cache.count} 条 · 命中 ${fmtInt(cache.cached)} / 输入 ${fmtInt(cache.input)} tokens`
+      : '筛选结果中没有可统计的缓存用量'),
+    metric('中位耗时', fmtDur(medianMs), '已结束的请求'),
+    metric('需关注', attention, '筛选结果中需关注的请求', attention ? 'warning-text' : ''),
+    metric('进行中', active, '筛选结果中仍在传输的请求'));
+  renderPosition();
+  if (!store.selected) detail.clear(!list.order.length && store.map.size ? '没有匹配筛选条件的记录。' : '在列表中选择一条记录。');
 }
+
+function resetFilters(clearThread = true) {
+  if (clearThread) store.thread = null;
+  prefs.chips = {};
+  for (const el of $('chips').querySelectorAll('[data-filter]')) {
+    el.classList.remove('on');
+    el.setAttribute('aria-pressed', 'false');
+  }
+  $('sort').value = 'newest';
+  savePrefs();
+  setFilter('');
+}
+$('reset').addEventListener('click', () => resetFilters());
+$('scope').addEventListener('click', () => { store.thread = null; renderList(); });
+$('sort').addEventListener('change', () => { renderList(); $('list').scrollTop = 0; });
 
 function setFilter(text) {
   $('filter').value = text;
@@ -419,10 +505,12 @@ $('filter').addEventListener('keydown', (e) => {
 });
 
 for (const [key, label, title] of FILTER_CHIPS) {
-  const b = h('button', { type: 'button', class: `btn toggle${prefs.chips[key] ? ' on' : ''}`, title }, label);
+  const b = h('button', { type: 'button', class: `btn toggle${prefs.chips[key] ? ' on' : ''}`, title,
+    dataset: { filter: key }, 'aria-pressed': String(!!prefs.chips[key]) }, label);
   b.addEventListener('click', () => {
     prefs.chips[key] = !prefs.chips[key];
     b.classList.toggle('on', prefs.chips[key]);
+    b.setAttribute('aria-pressed', String(prefs.chips[key]));
     savePrefs();
     renderList();
   });
@@ -430,9 +518,11 @@ for (const [key, label, title] of FILTER_CHIPS) {
 }
 
 $('group').classList.toggle('on', prefs.group);
+$('group').setAttribute('aria-pressed', String(prefs.group));
 $('group').addEventListener('click', () => {
   prefs.group = !prefs.group;
   $('group').classList.toggle('on', prefs.group);
+  $('group').setAttribute('aria-pressed', String(prefs.group));
   savePrefs();
   renderList();
   list.scrollToSelected();
@@ -443,18 +533,21 @@ $('group').addEventListener('click', () => {
 document.addEventListener('keydown', (e) => {
   if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target.closest?.('input, textarea, select, dialog, [contenteditable]')) return;
-  if (e.key === '/') { e.preventDefault(); $('filter').focus(); $('filter').select(); return; }
+  if (e.key === '/') { e.preventDefault(); showList(); $('filter').focus(); $('filter').select(); return; }
+  if (e.key === 'Escape' && narrow.matches) { showList(); list.scrollToSelected(); return; }
+  if (e.key === 'Enter' && e.target === $('list')) { select(list.neighbor(0)); return; }
   const delta = { ArrowDown: 1, ArrowUp: -1, j: 1, k: -1 }[e.key];
-  if (delta && (e.target === document.body || e.target.closest?.('#list, .list-pane'))) {
+  if (delta && (e.target === document.body || e.target.closest?.('#list, .list-pane, #record-nav'))) {
     e.preventDefault();
     const id = list.neighbor(delta);
-    if (id && id !== store.selected) select(id, { scroll: true });
+    if (id && id !== store.selected) select(id, { scroll: true, open: !e.target.closest?.('.list-pane') });
   }
 });
 
 // ---------- splitter ----------
 
 const main = $('main');
+narrow.addEventListener('change', () => document.body.classList.remove('show-detail'));
 const applyWidth = () => main.style.setProperty('--list-w', `${prefs.listW}px`);
 applyWidth();
 $('splitter').addEventListener('pointerdown', (e) => {
@@ -462,7 +555,7 @@ $('splitter').addEventListener('pointerdown', (e) => {
   const sp = $('splitter');
   sp.setPointerCapture(e.pointerId);
   const move = (ev) => {
-    prefs.listW = Math.round(Math.max(240, Math.min(window.innerWidth * 0.7, ev.clientX - main.getBoundingClientRect().left)));
+    prefs.listW = Math.round(Math.max(320, Math.min(window.innerWidth * 0.51, ev.clientX - main.getBoundingClientRect().left)));
     applyWidth();
   };
   const up = () => { sp.removeEventListener('pointermove', move); sp.removeEventListener('pointerup', up); savePrefs(); };
@@ -477,8 +570,12 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) clearTimeout(store.timer);
   else tick();
 });
+function hashId() {
+  try { return decodeURIComponent(location.hash.slice(1)); }
+  catch { return ''; }
+}
 window.addEventListener('hashchange', () => {
-  const id = decodeURIComponent(location.hash.slice(1));
+  const id = hashId();
   if (id && id !== store.selected && store.map.has(id)) select(id, { scroll: true });
 });
 

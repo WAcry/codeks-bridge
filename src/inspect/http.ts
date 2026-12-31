@@ -2,6 +2,7 @@
 import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname } from "node:path";
+import { BridgeError } from "../errors.ts";
 import type { Inspector } from "./capture.ts";
 import { detail, listView, stateView, writeExport } from "./view.ts";
 
@@ -53,9 +54,9 @@ function localPage(req: IncomingMessage): boolean {
 async function readJson(req: IncomingMessage): Promise<any> {
   let size = 0;
   const chunks: Buffer[] = [];
-  for await (const chunk of req) {
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    if (size > MAX_API_BODY) return undefined;
+    if (size > MAX_API_BODY) throw new BridgeError("Inspector request exceeds 64 KiB", "invalid_request", 413, { connection: "close" });
     chunks.push(chunk);
   }
   try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { return undefined; }
@@ -110,6 +111,24 @@ export async function serveInspector(
     send(res, 200, detail(exchange));
     return;
   }
-  if (route === "export" && method === "GET") { await writeExport(inspector, res); return; }
+  if (route === "export" && method === "GET") { await writeExport([...inspector.exchanges.values()], res); return; }
+  if (route === "export" && method === "POST") {
+    const body = await readJson(req);
+    const ids: unknown[] = Array.isArray(body?.ids) ? body.ids : [];
+    const selected = new Set(ids);
+    if (!Number.isSafeInteger(body?.started_at) || !ids.length || selected.size !== ids.length ||
+        ids.some(id => typeof id !== "string" || !id.trim())) {
+      failure(res, 400, "invalid_request", "Send started_at and a nonempty array of distinct exchange ids");
+      return;
+    }
+    // Exchange ids can repeat after a restart. Resolve the entire selection before sending headers.
+    const exchanges = [...inspector.exchanges.values()].filter(exchange => selected.has(exchange.id));
+    if (body.started_at !== inspector.startedAt || exchanges.length !== selected.size) {
+      failure(res, 409, "stale_selection", "The inspector restarted or selected exchanges are no longer available");
+      return;
+    }
+    await writeExport(exchanges, res);
+    return;
+  }
   failure(res, 404, "not_found", "Unknown inspector API route");
 }

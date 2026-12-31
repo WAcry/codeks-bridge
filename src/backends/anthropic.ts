@@ -2,10 +2,11 @@ import { encodeReasoning } from "../carrier.ts";
 import { resolveClaudeOptions } from "../adapter-options.ts";
 import { adaptEffortUpdates } from "../effort-updates.ts";
 import { BridgeError, upstreamError } from "../errors.ts";
-import { isOpaqueStateItem, prepareHistory } from "../history.ts";
+import { isOpaqueStateItem } from "../history.ts";
 import { reasoningEffort, reasoningSummaryRequested } from "../profiles.ts";
 import { parseJsonSse } from "../sse.ts";
-import { buildToolSet, normalizeToolDeclarations, safeCallId } from "../tools.ts";
+import { safeCallId } from "../tools.ts";
+import { claudeStrictSchema, claudeToolPlan } from "./claude-tools.ts";
 import type { ToolSet } from "../tools.ts";
 import type { Backend, BackendContext } from "../types.ts";
 import { upstreamFetch } from "../upstream.ts";
@@ -15,6 +16,7 @@ type Block = Record<string, any>;
 interface Message { role: "user" | "assistant" | "system"; content: Block[]; output_config?: { effort: string } }
 const THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01";
 const PER_MESSAGE_EFFORT_BETA = "mid-conversation-output-config-2026-07-01";
+const INLINE_TOOLS_BETA = "inline-tools-2026-09-15";
 
 function contentBlocks(content: unknown): Block[] {
   if (typeof content === "string") return content ? [{ type: "text", text: content }] : [];
@@ -75,29 +77,44 @@ export function buildAnthropicRequest(context: BackendContext): {
   const updatesDisableThinking = Array.isArray(context.request.input) && context.request.input.some(item =>
     item?.type === "configuration_update" && typeof item.reasoning?.effort === "string" && reasoningEffort(route, item.reasoning.effort) === "none"
   );
-  // Magpie reads the top-level effort first. Fold updates into it so the initial
-  // effort does not override later changes when it starts a Claude Code turn.
-  const nativePerMessage = route.upstream.gateway !== "magpie" &&
-    thinkingType !== "between_tools" && thinkingType !== "disabled" && !updatesDisableThinking;
-  const request = normalizeToolDeclarations(adaptEffortUpdates(
-    context.request, route.profile.model_info.supports_reasoning_effort_updates, nativePerMessage,
-  ));
   const settings = resolveClaudeOptions(route);
-  const tools = buildToolSet(request.tools);
-  const definitions = tools.entries.map(tool => ({
-    name: tool.flatName, description: tool.description, input_schema: tool.parameters,
-    ...(tool.strict === undefined ? {} : { strict: tool.strict }),
-  }));
+  const nativePerMessage = settings.effort_updates === "per_message" &&
+    thinkingType !== "between_tools" && thinkingType !== "disabled" && !updatesDisableThinking;
+  const request = adaptEffortUpdates(
+    context.request, route.profile.model_info.supports_reasoning_effort_updates, nativePerMessage,
+  );
+  const { tools, definitions, history, updates } = claudeToolPlan(request, route, settings.tool_updates === "inline");
   const system: Block[] = request.instructions ? [{ type: "text", text: request.instructions }] : [];
   const messages: Message[] = [];
+  const needsContinuation = (tail: Message | undefined) =>
+    tail?.role === "assistant" && !tail.content.some(block => block.type === "tool_use");
+  // Content-bearing system messages must follow the complete user/tool-result turn.
+  // Keep effort-only changes in their own positions, even when adjacent to these blocks.
+  let pending: Block[] = [];
+  const flushUpdates = () => {
+    if (!pending.length) return;
+    const tail = messages.findLast(m => m.role !== "system");
+    // A resumed response starting with text or a tool has no reasoning carrier
+    // for its Continue boundary. Rebuild it on replay before the pending update.
+    if (needsContinuation(tail)) {
+      messages.push({ role: "user", content: [{ type: "text", text: "Continue." }] });
+    } else if (tail?.role !== "user") {
+      throw new BridgeError("Messages tool or system updates require a preceding user turn or tool result.");
+    }
+    messages.push({ role: "system", content: pending });
+    pending = [];
+  };
   const append = (role: "user" | "assistant", blocks: Block[]) => {
     if (!blocks.length) return;
+    if (role === "assistant") flushUpdates();
     const last = messages.at(-1);
     if (last?.role === role) last.content.push(...blocks);
     else messages.push({ role, content: blocks });
   };
-  for (const item of prepareHistory(request.input, route)) {
-    if (isOpaqueStateItem(item)) {
+  for (const item of history) {
+    if (item.type === "additional_tools") {
+      pending.push(...(updates.get(item) ?? []));
+    } else if (isOpaqueStateItem(item)) {
       // Keep unknown state opaque. The endpoint decides whether it accepts it.
       append("assistant", [item]);
     } else if (item.type === "configuration_update") {
@@ -134,6 +151,7 @@ export function buildAnthropicRequest(context: BackendContext): {
       if (item.role === "developer" || item.role === "system") {
         if (blocks.some((block) => block.type !== "text")) throw new BridgeError("System messages must contain text.");
         if (!messages.length) system.push(...blocks);
+        else if (settings.system_updates === "native") pending.push(...blocks);
         // Keep reminders in order without rewriting a signed assistant prefix
         // or moving new instructions to the beginning.
         else append("user", [{ type: "text", text: `<system-reminder>\n${blocks.map((block) => block.text).join("\n\n")}\n</system-reminder>` }]);
@@ -145,9 +163,9 @@ export function buildAnthropicRequest(context: BackendContext): {
   // A failed response can leave a complete thinking/text item in codeks history.
   // Claude requires a user boundary to resume. Do not mask a missing tool result.
   const tail = messages.findLast(message => message.role !== "system");
-  const continuationBefore = tail?.role === "assistant" && !tail.content.some(block => block.type === "tool_use")
-    ? "Continue." : undefined;
+  const continuationBefore = needsContinuation(tail) ? "Continue." : undefined;
   if (continuationBefore) append("user", [{ type: "text", text: continuationBefore }]);
+  flushUpdates();
   // Keep stable prefixes at 1h. The one-off compaction suffix uses 5m.
   const cache = (block: Block | undefined, ttl: "1h" | "5m" = "1h") => {
     if (block) block.cache_control = { type: "ephemeral", ttl };
@@ -155,9 +173,13 @@ export function buildAnthropicRequest(context: BackendContext): {
   cache(definitions.at(-1));
   cache(system.at(-1));
   const userMessages = messages.filter((message) => message.role === "user");
-  for (const message of userMessages.slice(-2)) {
-    cache(message.content.at(-1), context.compacting && message === userMessages.at(-1) ? "5m" : "1h");
-  }
+  const lastUser = userMessages.at(-1);
+  // A pending system update can make the summary prompt share the same user turn
+  // as the last real input. Keep the preceding cache boundary ahead of that suffix.
+  const beforeSummary = context.compacting && messages.at(-1)?.role === "system"
+    ? lastUser?.content.at(-2) : undefined;
+  cache(beforeSummary ?? userMessages.at(-2)?.content.at(-1));
+  cache(lastUser?.content.at(-1), context.compacting ? "5m" : "1h");
 
   const effort = reasoningEffort(route, request.reasoning?.effort);
   const body: Record<string, any> = {
@@ -178,7 +200,7 @@ export function buildAnthropicRequest(context: BackendContext): {
   const format = request.text?.format;
   if (format !== undefined && format.type !== "text") {
     if (format.type !== "json_schema") throw new BridgeError(`Messages does not support text format ${String(format.type)}.`);
-    body.output_config = { ...body.output_config, format: { type: "json_schema", schema: format.schema } };
+    body.output_config = { ...body.output_config, format: { type: "json_schema", schema: claudeStrictSchema(format.schema) } };
   }
   Object.assign(body, route.upstream.options, route.config.options, {
     model: route.config.model, messages, stream: true,
@@ -206,7 +228,8 @@ export function buildAnthropicRequest(context: BackendContext): {
     }
   }
   const betas = [THINKING_BINDING_BETA];
-  if (messages.some(message => message.role === "system")) betas.push(PER_MESSAGE_EFFORT_BETA);
+  if (messages.some(message => message.output_config)) betas.push(PER_MESSAGE_EFFORT_BETA);
+  if (updates.size) betas.push(INLINE_TOOLS_BETA);
   return { body, tools, betas, continuationBefore };
 }
 
@@ -230,12 +253,17 @@ export const runAnthropic: Backend = async (context, writer) => {
   const response = await upstreamFetch(context.route, "/messages", body, context.signal, context.requestHeaders, { "anthropic-beta": betas }, context.fetch);
   context.onAccepted?.(response.headers);
   if (!response.body) throw new BridgeError("Messages returned an empty stream.", "upstream_error", 502);
+  // Schema enforcement can invalidate the whole turn, including earlier reasoning.
+  const jsonOutput = body.output_config?.format?.type === "json_schema";
+  const constrained = jsonOutput || tools.entries.some(tool => tool.strict === true);
+  if (constrained) writer.beginToolOutput();
   const blocks = new Map<number, { value: Block; json: string; continuationBefore?: string }>();
   let pendingContinuation = continuationBefore;
   let rawUsage: Block = {};
   let started = false;
-  let finalUsage = false;
-  let stopReason: string | undefined;
+  let sawTool = false;
+  let toolError: string | undefined;
+  let lastText: string | undefined;
   let stopEvent: Block | undefined;
   let stopped = false;
   for await (const { json: event } of parseJsonSse(response.body)) {
@@ -255,6 +283,10 @@ export const runAnthropic: Backend = async (context, writer) => {
       pendingContinuation = undefined;
       if (value.type === "text" && value.text) writer.textDelta(value.text);
       if (value.type === "thinking") writer.reasoningDelta(value.thinking ?? "");
+      if (value.type === "tool_use") {
+        sawTool = true;
+        writer.beginToolOutput();
+      }
     } else if (event.type === "content_block_delta") {
       const block = blocks.get(event.index);
       if (!block) throw new BridgeError("Messages sent a delta before its block.", "upstream_error", 502);
@@ -281,41 +313,73 @@ export const runAnthropic: Backend = async (context, writer) => {
         };
         writer.endReasoning(encodeReasoning(state));
       } else if (block.value.type === "tool_use") {
-        if (block.json) block.value.input = parseArguments(block.json);
-        const call = block.value;
-        writeToolCall(writer, prepareToolCall(tools, call.id, call.name, parseArguments(call.input ?? {})));
-      } else if (block.value.type === "text") writer.closeMessage();
+        // Truncated input can precede a more specific terminal error.
+        const { id, name, input } = block.value;
+        let call;
+        try { call = prepareToolCall(tools, id, name, parseArguments(block.json || input)); }
+        catch (error) {
+          if (!(error instanceof BridgeError)) throw error;
+          toolError ??= error.message;
+        }
+        if (call) writeToolCall(writer, call);
+      } else if (block.value.type === "text") {
+        lastText = block.value.text;
+        writer.closeMessage();
+      }
       blocks.delete(event.index);
     } else if (event.type === "message_delta") {
-      if (event.delta?.stop_reason != null) {
-        stopReason = event.delta.stop_reason;
-        stopEvent = event;
-      }
-      validateUsage(event.usage, ["output_tokens"]);
-      finalUsage = true;
+      if (event.delta?.stop_reason != null) stopEvent = event;
+      else validateUsage(event.usage, ["output_tokens"]);
       rawUsage = { ...rawUsage, ...event.usage };
     } else if (event.type === "message_stop") stopped = true;
   }
-  if (!started || !stopped || blocks.size || !stopReason) {
-    throw new BridgeError("Messages stream ended before the message was complete.", "upstream_error", 502);
+  // A strict tool block may remain open on an early stop. Keep the actual
+  // terminal event and its classification even when the output is incomplete.
+  if ([...blocks.values()].some(block => block.value.type === "tool_use")) {
+    toolError ??= "Messages left a tool_use block incomplete.";
+  }
+  const failure = (message: string, code = "upstream_error", status = 502) => new BridgeError(
+    toolError ? `${message} ${toolError}` : message, code, status, undefined, stopEvent && { upstream: { body: stopEvent } },
+  );
+  const stopReason = stopEvent?.delta.stop_reason;
+  if (stopReason === "schema_enforcement_failed") {
+    throw failure("Messages reported schema_enforcement_failed. The response was discarded.");
   }
   if (stopReason === "model_context_window_exceeded") {
-    throw new BridgeError("Messages reached the model context window before completing the response.", "context_length_exceeded");
+    throw failure("Messages reached the model context window before completing the response.", "context_length_exceeded", 400);
   }
   if (stopReason === "refusal") {
     const details = stopEvent?.delta?.stop_details;
     const diagnostic = [details?.category, details?.explanation]
       .filter((value): value is string => typeof value === "string" && value.trim().length > 0);
-    throw new BridgeError(`Messages refused the request.${diagnostic.length ? ` ${diagnostic.join(": ")}` : ""}`,
-      "invalid_prompt", 400, undefined, { upstream: { body: stopEvent } });
+    throw failure(`Messages refused the request.${diagnostic.length ? ` ${diagnostic.join(": ")}` : ""}`, "invalid_prompt", 400);
   }
   if (stopReason === "max_tokens") {
-    throw new BridgeError("Messages reached max_tokens before completing the response.");
+    const message = "Messages reached max_tokens before completing the response.";
+    throw constrained || sawTool ? failure(message) : failure(message, "invalid_prompt", 400);
+  }
+  if (!started || !stopped || !stopEvent || !stopReason) {
+    throw failure("Messages stream ended before the message was complete.");
+  }
+  if (sawTool !== (stopReason === "tool_use")) {
+    throw failure(`Messages stop reason ${stopReason} does not match the returned tool calls.`);
+  }
+  if (jsonOutput && !sawTool && stopReason !== "end_turn") {
+    throw failure(`Messages stopped with ${stopReason} before completing the JSON output.`);
+  }
+  if (blocks.size || toolError) {
+    throw failure(`Messages returned incomplete output at ${stopReason}.`);
+  }
+  if (jsonOutput && !sawTool) {
+    // Earlier text blocks can contain unfinished JSON. Only the last one is the answer.
+    if (typeof lastText !== "string" || !lastText.trim()) throw failure("Messages ended without JSON output.");
+    try { JSON.parse(lastText); }
+    catch { throw failure("Messages returned invalid JSON in the final text block."); }
   }
   if (!["end_turn", "stop_sequence", "tool_use", "pause_turn"].includes(stopReason)) {
-    throw new BridgeError(`Unsupported Messages stop reason: ${stopReason}.`);
+    throw failure(`Unsupported Messages stop reason: ${stopReason}.`);
   }
-  if (!finalUsage) throw new BridgeError("Messages stream ended without final token usage.", "upstream_error", 502);
+  validateUsage(stopEvent.usage, ["output_tokens"]);
   const usage = {
     input_tokens: tokenCount(rawUsage.input_tokens + (rawUsage.cache_read_input_tokens ?? 0) + (rawUsage.cache_creation_input_tokens ?? 0)),
     cached_tokens: rawUsage.cache_read_input_tokens ?? 0,

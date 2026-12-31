@@ -10,6 +10,7 @@ import { threadKey, byNewest } from './list.js';
 import { exchangeClass, responseClass as respClass, responseFailure } from './status.js';
 import { exportDoc } from './api.js';
 import { responseLatency } from './latency.js';
+import { cacheStats, formatRate } from './metrics.js';
 
 const RAW_LIMIT = 200_000;
 const VIEW_STATES = 80;
@@ -42,6 +43,15 @@ export function stagesOf(d) {
   out.push({ key: 'ann', type: 'ann', title: '标注与工具诊断' });
   out.push({ key: 'diff', type: 'diff', title: '对比' });
   return out;
+}
+
+/** Prefer the upstream error over the client-side wrapper around it. */
+export function problemStage(d) {
+  const failed = (d.upstream ?? []).findIndex(c => responseFailure(c.response, c.error));
+  if (failed >= 0) return `upres:${callKeys(d.upstream)[failed]}`;
+  if (d.tool_error_count > 0) return 'ann';
+  if (['failed', 'error', 'incomplete', 'aborted'].includes(d.outcome) || exchangeClass(d) === 'bad') return 'res';
+  return null;
 }
 
 const parsed = new WeakMap();
@@ -115,7 +125,9 @@ function serverTransformations(resp) {
 const ROUTE_HINTS = {
   alias: '别名', catalog: '目录模型', adapter: '适配器', api: '上游 API', upstream: '上游配置', base_url: 'base_url', upstream_model: '上游模型',
   origin_id: '来源指纹', reasoning_format: 'reasoning 格式', native_compaction_format: '原生压缩格式', compaction_mode: '压缩模式',
-  native_replay: '回放原生压缩', replay: 'replay 白名单', responses_lite: 'responses_lite',
+  native_replay: '回放原生压缩', replay: 'replay 白名单', responses_lite: '本次使用 Lite',
+  use_responses_lite: '目录启用 Lite', supports_reasoning_effort_updates: '目录启用 effort 更新',
+  claude_settings: 'Claude 转换设置',
 };
 const SUMMARY_HINTS = {
   id: 'ID', seq: '序号', rev: '版本', started_at: '开始', duration_ms: '耗时', active: '进行中', model: '模型别名', adapter: '适配器', api: 'API',
@@ -279,16 +291,19 @@ export class DetailView {
   renderHead(d) {
     const th = d.thread ?? {};
     const usage = d.usage ? usageText(d.usage) : '';
+    const cache = cacheStats(d.usage);
+    const problem = problemStage(d);
     const actions = h('span', { class: 'd-actions' },
+      problem ? btn('定位异常', () => this.open(problem), 'locate', '查看失败的响应或工具诊断') : null,
       btn('导出此条', () => {
         download(`codeks-bridge-${safeName(d.id)}.json`, JSON.stringify(exportDoc([d]), null, 1));
       }, '', '下载这条记录（可在“导入”中离线查看）'),
       btn('复制 ID', () => copyText(d.id)),
       this.ctx.live() ? btn('刷新', () => this.ctx.refresh(), '', '重新获取这条记录') : null);
     const threadChips = [
-      th.thread_id ? h('span', { class: 'chip sm id', title: `thread_id ${th.thread_id}` }, `线程 ${shortId(th.thread_id, 12)}`) : null,
+      th.thread_id ? btn(`线程 ${shortId(th.thread_id, 12)}`, () => this.ctx.filterThread(th.thread_id), 'thread-btn', `仅看线程 ${th.thread_id}`) : null,
       th.session_id && th.session_id !== th.thread_id ? h('span', { class: 'chip sm id', title: `session_id ${th.session_id}` }, `会话 ${shortId(th.session_id, 12)}`) : null,
-      th.parent_thread_id ? h('span', { class: 'chip sm dim', title: `x-codex-parent-thread-id ${th.parent_thread_id}` }, `父线程 ${shortId(th.parent_thread_id, 12)}`) : null,
+      th.parent_thread_id ? btn(`↖ 父线程 ${shortId(th.parent_thread_id, 12)}`, () => this.ctx.filterThread(th.parent_thread_id), 'thread-btn', `仅看父线程 ${th.parent_thread_id}`) : null,
       th.subagent ? h('span', { class: 'chip sm sub', title: 'x-openai-subagent' }, `子代理 ${th.subagent}`) : null,
       th.window_id ? h('span', { class: 'chip sm dim', title: `x-codex-window-id ${th.window_id}` }, `窗口 ${shortId(th.window_id, 12)}`) : null,
     ];
@@ -303,6 +318,7 @@ export class DetailView {
         d.status != null ? h('span', { class: 'chip dim', title: 'HTTP 状态码不代表流式响应已完成' }, `HTTP ${d.status}`) : null,
         d.tool_error_count > 0 ? h('button', { class: 'chip bad click', onclick: () => this.open('ann') }, `无效工具调用 ${d.tool_error_count}`) : null,
         h('span', { class: 'mono' }, d.active ? '进行中…' : fmtDur(d.duration_ms)),
+        cache ? h('span', { class: 'chip info', title: `${fmtInt(cache.cached)} / ${fmtInt(cache.input)} tokens` }, `命中 ${formatRate(cache.rate)}`) : null,
         usage ? h('span', { class: 'mono dim', title: JSON.stringify(d.usage, null, 1) }, usage) : null,
         this.gone ? h('span', { class: 'chip warn', title: '已从 bridge 清空或淘汰；这里显示的是浏览器缓存' }, '已从 bridge 移除') : null,
         h('span', { class: 'grow' }), actions),
@@ -348,6 +364,7 @@ export class DetailView {
       h('span', { class: 'grow' }),
       card(get('ann'), `标注 ${annCount} · 诊断 ${diagnosticCount}`, d.tool_error_count > 0 ? `本次无效工具调用 ${d.tool_error_count}` : diagnosticCount ? '历史工具诊断' : annCount ? annSummary(d.annotations) : '无', `narrow${d.tool_error_count > 0 ? ' bad' : diagnosticCount ? ' warn' : annCount ? ' info' : ''}`),
       this.panes[1] ? btn('✕ 关闭并排', () => this.closeSecond(), 'close2') : null);
+    this.navEl.querySelector('.card.sel')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   // ---------- panes ----------

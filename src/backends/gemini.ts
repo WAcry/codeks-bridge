@@ -67,7 +67,8 @@ function toolChoice(value: any, tools: ToolSet): Record<string, any> | undefined
 
 export function buildGeminiRequest(context: BackendContext): { body: Record<string, any>; tools: ToolSet; continuationBefore?: string } {
   const { route } = context;
-  const request = normalizeToolDeclarations(adaptEffortUpdates(context.request, route.profile.model_info.supports_reasoning_effort_updates));
+  const request = normalizeToolDeclarations(adaptEffortUpdates(context.request, route.profile.model_info.supports_reasoning_effort_updates),
+    route.profile.model_info.use_responses_lite === false);
   const tools = buildToolSet(request.tools);
   const system = request.instructions ? [{ text: request.instructions }] : [];
   const contents: Content[] = [];

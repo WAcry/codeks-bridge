@@ -73,9 +73,15 @@ export class CompactionHandoffStore {
       }
       signal.throwIfAborted();
       const route = this.source(carrier);
+      // The destination's Lite header says nothing about the saved source request.
+      let requestHeaders = context.requestHeaders;
+      if (requestHeaders?.has("x-openai-internal-codex-responses-lite")) {
+        requestHeaders = new Headers(requestHeaders);
+        requestHeaders.delete("x-openai-internal-codex-responses-lite");
+      }
       const result = await collectHandoff({
         request: { ...request, model: route.slug }, route, signal,
-        requestHeaders: context.requestHeaders,
+        requestHeaders,
         fetch: context.fetch,
         responsesLite: carrier.handoff!.responsesLite,
       }, this.backends[route.profile.id]);
@@ -100,9 +106,8 @@ export class CompactionHandoffStore {
   async materialize(context: BackendContext): Promise<ResponsesRequest> {
     rejectUnrecognizedState(context.request.input, context.route);
     if (!Array.isArray(context.request.input)) return context.request;
-    let changed = false;
     const input = context.request.input;
-    const prepared = [...input];
+    let prepared: typeof input | undefined;
     for (let i = 0; i < input.length; i++) {
       const item = input[i];
       if (item.type !== "compaction" && item.type !== "compaction_summary") continue;
@@ -112,9 +117,9 @@ export class CompactionHandoffStore {
       const { history } = splitCompactionPrefix(input.slice(0, i));
       const request = handoffRequest(carrier.handoff, history, item);
       const summary = await this.summary(carrier, request, context);
+      prepared ??= [...input];
       prepared[i] = { ...item, encrypted_content: encodeCompaction({ ...carrier, summary }) };
-      changed = true;
     }
-    return changed ? { ...context.request, input: prepared } : context.request;
+    return prepared ? { ...context.request, input: prepared } : context.request;
   }
 }

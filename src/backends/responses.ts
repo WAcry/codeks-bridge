@@ -8,13 +8,16 @@ import { toolItemForResponses } from "../tool-calls.ts";
 import { upstreamFetch } from "../upstream.ts";
 import type { Backend, BackendContext } from "../types.ts";
 import type { Usage } from "../writer.ts";
+import { standardResponsesRequest } from "./responses-lite.ts";
 
 /** Replay complete content, never a server-side item reference. */
-export function responsesBody({ request, route, compacting }: BackendContext): Record<string, any> {
+export function responsesBody({ request, route, compacting, responsesLite }: BackendContext): Record<string, any> {
   if (request.previous_response_id) {
     throw new BridgeError("previous_response_id is unsupported; send the complete conversation items");
   }
   request = adaptEffortUpdates(request, route.profile.model_info.supports_reasoning_effort_updates, true);
+  // A saved Lite handoff can outlive the source alias's original transport settings.
+  if (route.profile.model_info.use_responses_lite === false) request = standardResponsesRequest(request, responsesLite);
   const input = prepareHistory(request.input, route).map((item) => {
     // An assistant message id can reference a reasoning item that was filtered
     // during a model switch or an agent fork. Full content needs neither id.

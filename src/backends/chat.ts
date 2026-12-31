@@ -145,7 +145,7 @@ function toolChoice(choice: unknown, tools: ToolSet): unknown {
 
 export function buildChatRequest(context: BackendContext, dialect: ChatDialect): { body: Record<string, any>; tools: ToolSet } {
   const requestWithEffort = adaptEffortUpdates(context.request, context.route.profile.model_info.supports_reasoning_effort_updates);
-  context = { ...context, request: normalizeToolDeclarations(requestWithEffort) };
+  context = { ...context, request: normalizeToolDeclarations(requestWithEffort, context.route.profile.model_info.use_responses_lite === false) };
   const { request, route } = context;
   const tools = buildToolSet(request.tools);
   const body: Record<string, any> = { ...dialect.requestParameters(context) };

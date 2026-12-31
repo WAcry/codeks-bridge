@@ -164,7 +164,8 @@ token 临近过期时自动续期并写回原文件；HTTP 401 可触发一次�
 | `input_modalities` | 可选，覆盖条目中的 `text`/`image`/`audio` 能力声明 |
 | `service_tiers` | 可选，完整替换客户端可选服务档位；每项为 `{id, name, description}`，`[]` 清空额外档位 |
 | `reasoning` | 默认 effort 及其到原生值的映射 |
-| `supports_reasoning_effort_updates` | 布尔值，控制 codeks 能否在会话中逐次更新此别名的 effort。省略时沿用目录条目，条目未声明时为 `false`。关闭后使用请求顶层的 effort |
+| `use_responses_lite` | 布尔值，控制客户端是否使用 Lite。依次读取别名、连接和目录条目。关闭时优先使用当前完整的顶层工具表 |
+| `supports_reasoning_effort_updates` | 布尔值，控制 codeks 是否发送逐次 effort 更新。依次读取别名、连接和目录条目，都未声明时为 `false`。关闭后只使用请求顶层的 effort |
 | `replay` | reasoning、原生压缩的允许来源，以及未识别历史状态的处理方式 |
 | `compaction` | 压缩方式、执行模型，以及本目标是否接收原生压缩 |
 | `options` | 原生请求参数，覆盖上游级 options |
@@ -215,6 +216,40 @@ token 临近过期时自动续期并写回原文件；HTTP 401 可触发一次�
 | 字段 | 值与默认行为 |
 | --- | --- |
 | `thinking_mismatch` | 默认 `drop_block`，请服务端丢弃前缀失配的 thinking；`error` 请求报错；`upstream_default` 不补充该策略 |
+| `tool_updates` | 默认 `top_level` 合并工具。设为 `inline` 后将后续新增或变更的 Lite 工具定义放在对应回合的 system 消息里 |
+| `effort_updates` | 默认 `per_message` 保留逐消息 effort。Magpie 默认 `top_level`，将最后一次更新写入请求顶层。关闭 thinking 时使用顶层模式 |
+| `system_updates` | 默认 `reminder`，中途的 system / developer 消息转成 user 提醒。设为 `native` 后使用原生 system 消息 |
+
+例如在支持 [原生工具更新](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages) 的连接上，可以启用以下设置。对端点支持范围不明确的部署，使用第二种连接设置，按实际模型能力逐项开启。将对应的对象合并到已有的 `upstreams` 即可。
+
+```json
+{
+  "direct": {
+    "base_url": "https://api.anthropic.com/v1",
+    "api_key_env": "ANTHROPIC_API_KEY",
+    "adapters": {
+      "claude-messages": {
+        "tool_updates": "inline",
+        "effort_updates": "per_message",
+        "system_updates": "native"
+      }
+    }
+  },
+  "compatible": {
+    "base_url": "https://example.com/v1",
+    "api_key_env": "COMPATIBLE_API_KEY",
+    "adapters": {
+      "claude-messages": {
+        "tool_updates": "top_level",
+        "effort_updates": "top_level",
+        "system_updates": "reminder"
+      }
+    }
+  }
+}
+```
+
+两个客户端开关与三种 Messages 转换策略互相独立。希望保留 codeks 的历史更新、仅让上游接收当前值时，保持客户端开关开启，选择 `top_level`。关闭 `supports_reasoning_effort_updates` 后会忽略旧更新。关闭 `use_responses_lite` 后停止产生增量工具声明，已有完整工具表时以该表为准，包括空数组。换策略可能改变已签名的历史前缀，建议在新会话验证。Bridge 不会探测上游或在出错后换模式重发。
 
 连接级设置适合端点差异，模型级设置适合同一连接下的模型差异。每个叶字段依次取模型设置、连接设置、adapter 默认值；模型只覆盖一个字段时，仍继承连接里的其他字段。下面的连接显式使用默认失配策略，模型再单独选择报错：
 

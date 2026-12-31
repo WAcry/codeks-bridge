@@ -122,6 +122,30 @@ async function latest(url: string): Promise<any> {
   throw new Error("Inspector exchange did not finish");
 }
 
+test("standard compaction and subsequent export cannot inherit stale Lite tools or destination headers", async t => {
+  const header = "x-openai-internal-codex-responses-lite";
+  const f = await fixture(t, ({ path, body }, res) => {
+    if (path === "/claude/messages") return claude(res);
+    if (isNative(body)) return gpt(res, [{ type: "compaction", encrypted_content: "synthetic-standard" }], nativeUsage);
+    gpt(res, [answer("EXPORTED")], handoffUsage);
+  }, config => { config.models.claude.use_responses_lite = false; });
+  const task = user("Original");
+  const first = await result(await post(f.url, {
+    model: "claude", input: [tools, task, trigger], tools: [], reasoning: { context: "all_turns" },
+  }, { [header]: "true" }));
+  const carrier = decodeCompaction(first.output[0].encrypted_content)!;
+  assert.equal(carrier.handoff!.responsesLite, false);
+  assert.deepEqual(carrier.handoff!.prefix, []);
+  await result(await post(f.url, { model: "unused", input: [tools, task, first.output[0], user("Next")] }, { [header]: "true" }));
+  assert.equal(f.seen.length, 3);
+  for (const { body, headers } of f.seen.slice(0, 2)) {
+    assert.equal(headers[header], undefined);
+    assert.deepEqual(body.tools, []);
+    assert.equal(body.input.some((item: any) => item.type === "additional_tools"), false);
+  }
+  assert.equal(f.seen[2].headers[header], "true");
+});
+
 test("model switches retain native checkpoints for delegated recompression and account for each call separately", async t => {
   let checkpoints = 0;
   const f = await fixture(t, ({ path, body }, res) => {

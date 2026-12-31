@@ -4,13 +4,17 @@
 
 ## Lite 工具声明
 
-客户端默认把完整工具 schema 放在 `input[].additional_tools`。GPT 保留原始声明项。Claude、DeepSeek 与 Gemini 在转换消息前提取声明，与顶层 `tools` 按历史顺序合并，最终只向上游发送一张顶层工具表。声明不会变成普通 reminder，客户端保存的历史不变。
+客户端默认把完整工具 schema 放在 `input[].additional_tools`。GPT 保留原始声明项。Claude、DeepSeek 与 Gemini 默认与顶层 `tools` 按历史顺序合并，最终只向上游发送一张顶层工具表。声明不会变成普通 reminder，客户端保存的历史不变。
+
+连接或别名设置 `use_responses_lite: false` 后优先使用当前完整工具表。仅有旧 Lite 历史时从声明重建工具表。GPT 标准模式保留原生 namespace、grammar 和 schema，移除 Lite 请求头和自动加入的 `reasoning.context: "all_turns"`。委托压缩时只要工作模型或执行模型要求标准模式，就为这次压缩使用标准模式。复述请求按保存的模式和当前来源模型设置发送。
+
+Claude 可单独开启 [`tool_updates: "inline"`](config.md#adapter-专用行为)。首轮工具仍在顶层，后续使用 `inline-tools-2026-09-15` 和 `tool_addition` 按值声明新工具或更新同名工具。保持已有顶层前缀和各回合历史，调用映射使用最新定义。没有新增或变更时不需要额外的工具 beta。模型切换前已发送的更新仍随历史回放。首轮没有普通工具时，第一次加入工具可能出现缓存未命中。
 
 增量声明只包含新增或变更的成员，按 namespace 与工具名覆盖旧定义，保留未变的其他成员和已分配的上游名字。每个工具身份最终只有一份定义；反复切换模型产生的同名版本也只保留最后一份。工具移除的 developer 通知保留原位置，不从提示词文字推断删工具。codeks 将默认 `functions` namespace、空 namespace 和省略 namespace 视为同一身份，因此历史调用和显式工具选择均按此规则查找；返回调用保留声明中的原 namespace。
 
 选择合并顶层定义，是为了让会话中的同名更新具有确定的替换语义，而不是同时声明多个不同版本。Code Mode Only 下多数工具位于 `exec` 内的目录，外层工具变化较少；但模型切换仍可能改变 `exec` 的描述，例如 `supports_image_detail_original` 决定嵌套 `view_image` 是否提供 `detail` 参数。此时同名工具必须使用最新定义。
 
-代价是定义变化时，顶层工具前缀也随之变化，可能导致缓存未命中及 Claude 旧 thinking 绑定失配。默认 `drop_block` 请服务端处理失配，可能丢弃失配块及依赖其前缀的后续 thinking，并不保证推理上下文无损。具体行为与诊断见 [thinking 策略](backends-anthropic.md#失配策略与故障续接)。普通 system/developer 提醒仍在原位置转换成 user reminder。
+顶层合并时，定义变化可能导致缓存未命中及 Claude 旧 thinking 绑定失配。默认 `drop_block` 请服务端处理失配，可能丢弃失配块及依赖其前缀的后续 thinking。具体行为与诊断见 [thinking 策略](backends-anthropic.md#失配策略与故障续接)。普通 system/developer 提醒默认转换成 user reminder。
 
 ## 工具发现与网页搜索
 

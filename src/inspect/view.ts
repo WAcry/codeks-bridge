@@ -1,6 +1,7 @@
 // JSON views of captured exchanges. Bodies stay complete; the UI decides how
 // much to show. Annotations use the same replay rules as prepareHistory.
 import type { ServerResponse } from "node:http";
+import { resolveClaudeOptions } from "../adapter-options.ts";
 import { decodeCompaction, decodeReasoning, type CompactionCarrier } from "../carrier.ts";
 import { resolveModel, upstreamBaseUrl } from "../config.ts";
 import { replaysReasoning, restoresNativeCompaction } from "../history.ts";
@@ -302,6 +303,9 @@ function routeView(inspector: Inspector, route: ResolvedModel, responsesLite: bo
       unrecognized: route.replay.unrecognized,
     },
     responses_lite: responsesLite ?? false,
+    use_responses_lite: route.profile.model_info.use_responses_lite,
+    supports_reasoning_effort_updates: route.profile.model_info.supports_reasoning_effort_updates,
+    ...(route.profile.id === "claude-messages" ? { claude_settings: resolveClaudeOptions(route) } : {}),
   };
 }
 
@@ -468,8 +472,8 @@ function drained(res: ServerResponse): Promise<void> {
   });
 }
 
-/** Streams every stored exchange without building one large string. */
-export async function writeExport(inspector: Inspector, res: ServerResponse): Promise<void> {
+/** Streams a snapshot of the requested exchanges without building one large string. */
+export async function writeExport(exchanges: readonly Exchange[], res: ServerResponse): Promise<void> {
   const exportedAt = Date.now();
   const stamp = new Date(exportedAt).toISOString().replace(/[:.]/g, "-");
   res.writeHead(200, {
@@ -479,8 +483,10 @@ export async function writeExport(inspector: Inspector, res: ServerResponse): Pr
   });
   res.write(`{"format":"codeks-bridge-capture","version":1,"exported_at":${exportedAt},"exchanges":[`);
   let first = true;
-  for (const exchange of [...inspector.exchanges.values()]) {
+  for (const exchange of exchanges) {
     if (res.destroyed) return;
+    // A clear while waiting for drain releases the remaining bodies. Never finish a partial file.
+    if (exchange.inspector.exchanges.get(exchange.id) !== exchange) { res.destroy(); return; }
     const chunk = (first ? "" : ",") + JSON.stringify(detail(exchange));
     first = false;
     if (!res.write(chunk)) await drained(res);

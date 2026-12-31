@@ -4,6 +4,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import type { IncomingHttpHeaders, IncomingMessage, OutgoingHttpHeaders, ServerResponse } from "node:http";
+import { TextDecoder } from "node:util";
 import type { BridgeConfig, ResolvedModel, ResponsesRequest } from "../types.ts";
 
 const MIB = 1024 * 1024;
@@ -20,18 +21,19 @@ const scope = new AsyncLocalStorage<Scope>();
 // Segment match keeps diagnostics such as x-ratelimit-remaining-tokens visible.
 const SENSITIVE = /(^|[-_])(auth|authorization|token|secret|password|passwd|cookie|key|apikey|credential|credentials|signature)([-_]|$)/i;
 
-function redact(name: string, value: string, extra: ReadonlySet<string>): string {
-  if (!extra.has(name) && !SENSITIVE.test(name)) return value;
+function redact(name: string, value: string, extra?: ReadonlySet<string>): string {
+  if (!extra?.has(name) && !SENSITIVE.test(name)) return value;
   const digest = createHash("sha256").update(value).digest("hex").slice(0, 8);
   return `[redacted: ${value.length} chars, sha256 ${digest}]`;
 }
 
 function redactUrl(value: string): string {
   const url = new URL(value);
+  if (!url.search) return value;
   const query = new URLSearchParams();
   let changed = false;
   for (const [name, original] of url.searchParams) {
-    const filtered = redact(name.toLowerCase(), original, new Set());
+    const filtered = redact(name.toLowerCase(), original);
     changed ||= filtered !== original;
     query.append(name, filtered);
   }
@@ -43,11 +45,11 @@ function redactUrl(value: string): string {
 /** Lowercase names, join repeated values, and redact credentials. */
 export function headerMap(
   headers: Headers | IncomingHttpHeaders | OutgoingHttpHeaders | undefined,
-  extra: ReadonlySet<string> = new Set(),
+  extra?: ReadonlySet<string>,
 ): HeaderMap {
   const result: HeaderMap = {};
   if (!headers) return result;
-  const entries: [string, unknown][] = headers instanceof Headers ? [...headers.entries()] : Object.entries(headers);
+  const entries = headers instanceof Headers ? headers.entries() : Object.entries(headers);
   for (const [rawName, rawValue] of entries) {
     if (rawValue === undefined) continue;
     const name = rawName.toLowerCase();
@@ -76,7 +78,7 @@ export class Message {
   error?: string;
   readonly parts: Part[] = [];
   bytes = 0;
-  private readonly decoder = new TextDecoder();
+  private decoder?: TextDecoder;
   private readonly exchange: Exchange;
   constructor(exchange: Exchange) { this.exchange = exchange; }
 
@@ -91,7 +93,7 @@ export class Message {
 
   push(chunk: Uint8Array | string): void {
     if (this.exchange.closed || this.end !== "active") return;
-    const text = typeof chunk === "string" ? chunk : this.decoder.decode(chunk, { stream: true });
+    const text = typeof chunk === "string" ? chunk : (this.decoder ??= new TextDecoder()).decode(chunk, { stream: true });
     if (text) this.parts.push({ t: this.exchange.now(), text });
     const size = byteLength(chunk);
     this.bytes += size;
@@ -100,7 +102,8 @@ export class Message {
 
   finish(end: Exclude<EndKind, "active">, error?: unknown): void {
     if (this.exchange.closed || this.end !== "active") return;
-    const rest = this.decoder.decode();
+    const rest = this.decoder?.decode();
+    this.decoder = undefined;
     if (rest) this.parts.push({ t: this.exchange.now(), text: rest });
     this.end = end;
     if (error !== undefined) this.error = message(error);
@@ -117,7 +120,7 @@ export class Message {
     this.bytes = 0;
     this.headers = undefined;
     this.error = undefined;
-    this.decoder.decode();
+    this.decoder = undefined;
   }
 }
 
@@ -193,9 +196,19 @@ function previewOf(request: ResponsesRequest): string | null {
     // A subagent's task arrives as an agent_message item after the inherited user turns.
     const task = item?.type === "agent_message" || (item?.role === "user" && (item.type === undefined || item.type === "message"));
     if (!task) continue;
-    const text = typeof item.content === "string" ? item.content
-      : Array.isArray(item.content) ? item.content.filter((part: any) => typeof part?.text === "string").map((part: any) => part.text).join(" ") : "";
-    if (text.trim()) return text.trim().replace(/\s+/g, " ").slice(0, 200);
+    const parts = typeof item.content === "string" ? [{ text: item.content }] : item.content;
+    if (!Array.isArray(parts)) continue;
+    // Collapse whitespace only as far as the preview, even for a single huge word.
+    let preview = "";
+    for (const part of parts) {
+      if (typeof part?.text !== "string") continue;
+      for (const [word] of part.text.matchAll(/\S{1,200}/g)) {
+        if (preview) preview += " ";
+        preview += word;
+        if (preview.length >= 200) return preview.slice(0, 200);
+      }
+    }
+    if (preview) return preview;
   }
   return null;
 }
@@ -345,11 +358,15 @@ export class Inspector {
   }
 
   /** Runs one server request with a slot for its exchange. */
-  scope<T>(fn: () => T): T { return scope.run({}, fn); }
+  scope<T>(fn: () => T): T {
+    // A nested request must still mask the outer exchange, even with capture off.
+    return this.capturing || scope.getStore() ? scope.run({}, fn) : fn();
+  }
 
   begin(req: IncomingMessage, res: ServerResponse): Exchange | undefined {
+    if (!this.capturing) return undefined;
     const slot = scope.getStore();
-    if (!this.capturing || !slot) return undefined;
+    if (!slot) return undefined;
     const exchange = new Exchange(this, ++this.seq, req, res);
     this.exchanges.set(exchange.id, exchange);
     slot.exchange = exchange;
@@ -369,9 +386,13 @@ export class Inspector {
 
   account(exchange: Exchange, bytes: number): void {
     if (this.exchanges.get(exchange.id) !== exchange) return;
+    const previous = this.bytes;
     exchange.bytes += bytes;
     this.bytes += bytes;
-    this.evict();
+    if (this.bytes <= this.maxBytes) return;
+    // If still over the cap, only active exchanges remain. close() retries eviction.
+    if (previous > this.maxBytes) this.rev++;
+    else this.evict();
   }
 
   /** Rechecks the soft cap when bytes arrive or an active exchange closes. */

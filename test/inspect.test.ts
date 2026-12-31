@@ -195,6 +195,11 @@ test("native compaction and on-demand handoffs have accurate labels and replay a
     assert.equal((await post(f.url, { model, input: history })).status, 200);
     const exchange = await latest(f.url);
     calls[model] = exchange.upstream.map((call: any) => call.label);
+    assert.equal(exchange.route.use_responses_lite, true);
+    assert.equal(exchange.route.supports_reasoning_effort_updates, true);
+    assert.deepEqual(exchange.route.claude_settings, model === "claude" ? {
+      thinking_mismatch: "drop_block", tool_updates: "top_level", effort_updates: "per_message", system_updates: "reminder",
+    } : undefined);
     assert.equal(JSON.parse(exchange.client.request.body.text).input[0].encrypted_content, checkpoint.encrypted_content);
     decisions[model] = exchange.annotations
       .filter((note: any) => note.target === "client.request")
@@ -436,6 +441,7 @@ test("with a bridge token the inspector API requires it and pages stay public", 
   t.after(() => { delete process.env[variable]; });
   const f = await fixture(t, (_body, _req, res) => nativeSuccess(res, []), config => { config.token_env = variable; });
   assert.equal((await fetch(`${f.url}/inspect/api/state`)).status, 401);
+  assert.equal((await fetch(`${f.url}/inspect/api/export`, { method: "POST" })).status, 401);
   const state = await api(f.url, "state", { headers: { authorization: "Bearer synthetic-bridge-token" } });
   assert.equal(state.capturing, true);
   assert.equal((await fetch(`${f.url}/inspect/`)).status, 200);
@@ -452,6 +458,50 @@ test("export streams every exchange in the capture file format", async (t) => {
   assert.equal(file.version, 1);
   assert.deepEqual(file.exchanges.map((exchange: any) => exchange.preview), ["one", "two"]);
   assert.equal(typeof file.exchanges[0].upstream[0].body.text, "string");
+});
+
+test("filtered export streams only the requested details in capture order", async (t) => {
+  const f = await fixture(t, (_body, _req, res) => nativeSuccess(res, [message("Hello")]));
+  for (const input of ["first", "excluded", "last"]) await (await post(f.url, { model: "gpt", input })).text();
+  const { started_at } = await settled(f.url);
+  const { ids } = await api(f.url, "exchanges");
+  const response = await fetch(`${f.url}/inspect/api/export`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ started_at, ids: [ids[2], ids[0]] }),
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.match(String(response.headers.get("content-disposition")), /^attachment; filename="codeks-bridge-capture-/);
+  const file: any = await response.json();
+  assert.equal(file.format, "codeks-bridge-capture");
+  assert.equal(file.version, 1);
+  assert.deepEqual(file.exchanges, [await api(f.url, `exchanges/${ids[0]}`), await api(f.url, `exchanges/${ids[2]}`)]);
+});
+
+test("filtered export rejects invalid or stale selections before starting a download", async (t) => {
+  const f = await fixture(t, (_body, _req, res) => nativeSuccess(res, [message("Hello")]));
+  await (await post(f.url, { model: "gpt", input: "must stay out of errors" })).text();
+  const { started_at } = await settled(f.url);
+  const { ids } = await api(f.url, "exchanges");
+  const reject = async (body: string, status: number) => {
+    const response = await fetch(`${f.url}/inspect/api/export`, { method: "POST", body });
+    assert.equal(response.status, status);
+    assert.equal(response.headers.get("content-disposition"), null);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    const data: any = await response.json();
+    assert.deepEqual(Object.keys(data), ["error"]);
+    assert.equal(data.error.code, status === 409 ? "stale_selection" : "invalid_request");
+  };
+  await reject("{", 400);
+  await reject(JSON.stringify({ ids }), 400);
+  for (const invalid of [undefined, ids[0], [], [""], [ids[0], 1], [...ids, ...ids]]) {
+    await reject(JSON.stringify({ started_at, ids: invalid }), 400);
+  }
+  await reject(JSON.stringify({ started_at, ids: ["x".repeat(64 * 1024)] }), 413);
+  await reject(JSON.stringify({ started_at: started_at - 1, ids }), 409);
+  await reject(JSON.stringify({ started_at, ids: [...ids, "missing"] }), 409);
+  await api(f.url, "exchanges", { method: "DELETE" });
+  await reject(JSON.stringify({ started_at, ids }), 409);
 });
 
 test("SSE parsing handles line breaks split across chunks and keeps chunk times", () => {

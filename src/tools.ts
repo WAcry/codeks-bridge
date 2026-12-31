@@ -61,13 +61,14 @@ function identity(namespace: string | undefined, name: string): string {
 }
 
 /** Extracts Lite declarations for APIs whose tools live outside the conversation. */
-export function normalizeToolDeclarations(request: ResponsesRequest): ResponsesRequest {
+export function normalizeToolDeclarations(request: ResponsesRequest, preferFullInventory = false): ResponsesRequest {
   if (!Array.isArray(request.input)) return request;
   const tools = [...(request.tools ?? [])];
   const input = request.input.filter((item) => {
     if (item?.type !== "additional_tools") return true;
     if (!Array.isArray(item.tools)) throw new BridgeError("additional_tools requires a tools array.");
-    tools.push(...item.tools);
+    // Standard Responses may carry old Lite history alongside a current inventory, even an empty one.
+    if (!preferFullInventory || request.tools === undefined) tools.push(...item.tools);
     return false;
   });
   return { ...request, input, tools };
@@ -77,26 +78,30 @@ const SCHEMA_CHILD_MAPS = ["properties", "patternProperties", "$defs", "definiti
 const SCHEMA_CHILD_LISTS = ["anyOf", "oneOf", "allOf", "prefixItems"];
 const SCHEMA_CHILD_ONE = ["items", "additionalProperties", "not", "if", "then", "else", "contains", "propertyNames"];
 
-/** Removes keywords that only the OpenAI Responses API understands. */
-export function cleanSchema(schema: unknown): unknown {
-  if (Array.isArray(schema)) return schema.map(cleanSchema);
+/** Visit only schema positions, never property names, examples, enum or const values. */
+export function mapSchema(schema: unknown, transform: (node: Record<string, unknown>) => unknown): unknown {
+  const visit = (child: unknown): unknown => mapSchema(child, transform);
+  if (Array.isArray(schema)) return schema.map(visit);
   if (!schema || typeof schema !== "object") return schema;
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(schema as Record<string, unknown>)) {
-    if (key === "encrypted" && typeof value === "boolean") continue;
+  const out: Record<string, unknown> = { ...schema };
+  for (const [key, value] of Object.entries(out)) {
     if (SCHEMA_CHILD_MAPS.includes(key) && value && typeof value === "object" && !Array.isArray(value)) {
-      const mapped: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(value as Record<string, unknown>)) mapped[k] = cleanSchema(v);
-      out[key] = mapped;
+      out[key] = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, visit(v)]));
     } else if (SCHEMA_CHILD_LISTS.includes(key) && Array.isArray(value)) {
-      out[key] = value.map(cleanSchema);
+      out[key] = value.map(visit);
     } else if (SCHEMA_CHILD_ONE.includes(key)) {
-      out[key] = cleanSchema(value);
-    } else {
-      out[key] = value;
+      out[key] = visit(value);
     }
   }
-  return out;
+  return transform(out);
+}
+
+/** Removes keywords that only the OpenAI Responses API understands. */
+export function cleanSchema(schema: unknown): unknown {
+  return mapSchema(schema, node => {
+    if (typeof node.encrypted === "boolean") delete node.encrypted;
+    return node;
+  });
 }
 
 function objectSchema(parameters: unknown): Record<string, unknown> {
@@ -131,9 +136,15 @@ const CUSTOM_PARAMETERS = {
 };
 
 export function buildToolSet(tools: unknown[] | undefined): ToolSet {
+  return toolInventory(tools).tools;
+}
+
+/** Apply declaration batches in order. Snapshot changed entries before appending another batch. */
+export function toolInventory(tools: unknown[] | undefined) {
   const entries: ToolEntry[] = [];
   const byFlat = new Map<string, ToolEntry>();
   const byIdentity = new Map<string, ToolEntry>();
+  let changed: Set<ToolEntry> | undefined;
 
   const add = (entry: Omit<ToolEntry, "flatName">): void => {
     const id = identity(entry.namespace, entry.name);
@@ -143,6 +154,7 @@ export function buildToolSet(tools: unknown[] | undefined): ToolSet {
       // without losing siblings or changing its established upstream name.
       Object.assign(previous, entry);
       if (entry.strict === undefined) delete previous.strict;
+      changed?.add(previous);
       return;
     }
     let flatName = baseFlatName(entry.namespace, entry.name);
@@ -155,6 +167,7 @@ export function buildToolSet(tools: unknown[] | undefined): ToolSet {
     entries.push(full);
     byFlat.set(flatName, full);
     byIdentity.set(id, full);
+    changed?.add(full);
   };
 
   const visit = (tool: any, namespace: string | undefined): void => {
@@ -196,7 +209,7 @@ export function buildToolSet(tools: unknown[] | undefined): ToolSet {
     });
   };
 
-  return {
+  const inventory: ToolSet = {
     entries,
     byFlat,
     flatFor(namespace, name) {
@@ -209,6 +222,14 @@ export function buildToolSet(tools: unknown[] | undefined): ToolSet {
     resolve(name) {
       const matches = candidates(name);
       return matches.length === 1 ? matches[0] : undefined;
+    },
+  };
+  return {
+    tools: inventory,
+    append(declarations: unknown[]) {
+      changed = new Set();
+      for (const declaration of declarations) visit(declaration, undefined);
+      return changed;
     },
   };
 }

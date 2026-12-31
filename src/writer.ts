@@ -76,7 +76,7 @@ export function usageJson(usage: Usage): Record<string, unknown> {
 
 export class ResponseWriter {
   private id: string;
-  private readonly sink: Sink;
+  private readonly sink: Sink | undefined;
   private readonly model: string;
   private readonly showSummary: boolean;
   private seq = 0;
@@ -96,7 +96,7 @@ export class ResponseWriter {
   private finished = false;
   private onEvent?: (event: Record<string, any>) => void;
 
-  constructor(sink: Sink, opts: { model: string; showSummary?: boolean; responseId?: string; onEvent?: (event: Record<string, any>) => void }) {
+  constructor(sink: Sink | undefined, opts: { model: string; showSummary?: boolean; responseId?: string; onEvent?: (event: Record<string, any>) => void }) {
     this.sink = sink;
     this.model = opts.model;
     this.showSummary = opts.showSummary ?? true;
@@ -122,7 +122,7 @@ export class ResponseWriter {
 
   private write(event: Record<string, any>, native = false): void {
     const emitted = native ? event : { sequence_number: this.seq++, ...event };
-    this.sink.write(formatSse(emitted));
+    this.sink?.write(formatSse(emitted));
     try { this.onEvent?.(emitted); }
     catch (error) {
       // The request's failure event must not re-enter a failed observer.
@@ -132,6 +132,8 @@ export class ResponseWriter {
   }
 
   private send(event: Record<string, any>, native = false): void {
+    // JSON responses and internal collectors only need output items unless observed.
+    if (!this.sink && !this.onEvent) return;
     if (this.suffix) this.suffix.push({ event, native });
     else this.write(event, native);
   }
@@ -189,7 +191,8 @@ export class ResponseWriter {
   keepalive(): void {
     if (!this.started || this.finished) return;
     // Transport heartbeats bypass both the ordered suffix and the observer.
-    this.sink.write(formatSse({ ...(!this.native ? { sequence_number: this.seq++ } : {}), type: "keepalive" }));
+    const event = this.native ? { type: "keepalive" } : { sequence_number: this.seq++, type: "keepalive" };
+    this.sink?.write(formatSse(event));
   }
 
   /** Native Responses events retain their own ids, envelopes and metadata. */

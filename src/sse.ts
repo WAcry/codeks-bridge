@@ -9,44 +9,28 @@ export interface SseEvent {
 /** Parses an SSE byte stream. Comment lines (keepalives) are skipped. */
 export async function* parseSse(body: AsyncIterable<Uint8Array>): AsyncGenerator<SseEvent> {
   const decoder = new TextDecoder();
-  let buffer = "";
+  const newline = /\r\n?|\n/g;
+  let partial = "";
+  let trailingCR = false;
   let event: string | undefined;
-  let data: string[] = [];
-  let hasData = false;
+  let data: string | undefined;
 
-  function* takeLines(final: boolean): Generator<SseEvent> {
+  function* takeLines(text: string): Generator<SseEvent> {
+    // Scan only the new chunk. A single large JSON line can span many reads.
+    // Defer a trailing CR until we know whether the next byte is LF.
+    if (trailingCR) text = "\r" + text;
+    trailingCR = text.endsWith("\r");
+    if (trailingCR) text = text.slice(0, -1);
     let start = 0;
-    for (;;) {
-      let end = -1;
-      let next = -1;
-      for (let i = start; i < buffer.length; i++) {
-        const c = buffer.charCodeAt(i);
-        if (c === 10) {
-          end = i;
-          next = i + 1;
-          break;
-        }
-        if (c === 13) {
-          if (i + 1 < buffer.length) {
-            end = i;
-            next = buffer.charCodeAt(i + 1) === 10 ? i + 2 : i + 1;
-            break;
-          }
-          if (final) {
-            end = i;
-            next = i + 1;
-          }
-          break;
-        }
-      }
-      if (end < 0) break;
-      const line = buffer.slice(start, end);
-      start = next;
+    let match;
+    while ((match = newline.exec(text))) {
+      const line = partial + text.slice(start, match.index);
+      partial = "";
+      start = newline.lastIndex;
       if (line === "") {
-        if (hasData) yield { event, data: data.join("\n") };
+        if (data !== undefined) yield { event, data };
         event = undefined;
-        data = [];
-        hasData = false;
+        data = undefined;
         continue;
       }
       if (line.startsWith(":")) continue;
@@ -55,22 +39,18 @@ export async function* parseSse(body: AsyncIterable<Uint8Array>): AsyncGenerator
       let value = colon < 0 ? "" : line.slice(colon + 1);
       if (value.startsWith(" ")) value = value.slice(1);
       if (field === "data") {
-        data.push(value);
-        hasData = true;
+        data = data === undefined ? value : data + "\n" + value;
       } else if (field === "event") {
         event = value;
       }
     }
-    buffer = buffer.slice(start);
+    partial += text.slice(start);
   }
 
   for await (const chunk of body) {
-    buffer += decoder.decode(chunk, { stream: true });
-    yield* takeLines(false);
+    for (const item of takeLines(decoder.decode(chunk, { stream: true }))) yield item;
   }
-  buffer += decoder.decode();
-  buffer += "\n\n";
-  yield* takeLines(true);
+  yield* takeLines(decoder.decode() + "\n\n");
 }
 
 /** Parses each SSE data payload as JSON. "[DONE]" ends the stream. */

@@ -67,6 +67,28 @@ test("a failed upstream response never executes buffered tools", () => {
   assert.equal(events.at(-1).response.error.code, "server_is_overloaded");
 });
 
+test("collecting without an SSE sink preserves items and committed observers without serializing", () => {
+  for (const observe of [true, false]) {
+    const events: any[] = [];
+    const writer = new ResponseWriter(undefined, {
+      model: "test", onEvent: observe ? event => events.push(event) : undefined,
+    });
+    const item = { type: "message", id: "msg_1", toJSON() { assert.fail("unexpected SSE serialization"); } };
+    writer.start();
+    writer.addItem(item);
+    writer.addFunctionCall({ name: "read", call_id: "call_1", arguments: "{}" });
+    writer.textDelta("held");
+    writer.fail({ code: "stream_error" });
+    assert.deepEqual(writer.outputItems, [item]);
+    if (observe) {
+      validateOrder(events);
+      assert.deepEqual(events.map(event => event.type), [
+        "response.created", "response.output_item.added", "response.output_item.done", "response.failed",
+      ]);
+    }
+  }
+});
+
 test("summary none hides visible reasoning but preserves its replay carrier", () => {
   const { writer, events } = fixture(false);
   writer.reasoningDelta("Private model reasoning");

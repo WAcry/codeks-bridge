@@ -66,7 +66,7 @@ export function handoffRequest(recipe: HandoffRecipe, retained: Item[], checkpoi
 }
 
 async function collect(context: BackendContext, backend: Backend): Promise<CollectedResponse> {
-  const writer = new ResponseWriter({ write() {} }, { model: context.request.model, showSummary: false });
+  const writer = new ResponseWriter(undefined, { model: context.request.model, showSummary: false });
   let result;
   try {
     result = await backend(context, writer);

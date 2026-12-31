@@ -1,3 +1,4 @@
+import { copyJson } from "./json.ts";
 import { readFileSync } from "node:fs";
 import { BridgeError } from "./errors.ts";
 import type { AdapterId } from "./types.ts";
@@ -26,9 +27,17 @@ const entries = new Map<string, CatalogEntry>(catalogKeys.map(key => [
   key, JSON.parse(readFileSync(new URL(`../catalog/${key}.json`, import.meta.url), "utf8")) as CatalogEntry,
 ]));
 
-/** Each alias gets its own copy of the reviewed entry. */
-export function getCatalogEntry(key: string): CatalogEntry {
+function reviewedEntry(key: string): CatalogEntry {
   const entry = entries.get(key);
   if (!entry) throw new BridgeError(`Unknown catalog model: ${key}`);
-  return structuredClone(entry);
+  return entry;
+}
+
+export function catalogAdapter(key: string): AdapterId {
+  return reviewedEntry(key).adapter;
+}
+
+/** Each alias gets its own copy of the reviewed entry. */
+export function getCatalogEntry(key: string): CatalogEntry {
+  return copyJson(reviewedEntry(key));
 }

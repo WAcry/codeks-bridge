@@ -12,15 +12,15 @@ Claude [目录条目](../catalog/README.md)使用 `claude-messages` adapter，�
 
 ## 历史与 thinking
 
-开头的 `instructions`、system 和 developer 消息组成顶层 `system`。会话中途的 system/developer 消息留在原位置，转换成 user 文本中的 `<system-reminder>`。新指令不会搬到会话顶部，因此已有前缀稳定；这保留时间顺序，但不具有原生 system 角色的优先级。
+开头的 `instructions`、system 和 developer 消息组成顶层 `system`。会话中途的 system/developer 消息默认转换成 user 文本中的 `<system-reminder>`。端点支持时，可用 [`system_updates: "native"`](config.md#adapter-专用行为) 保留原生 system 优先级。带内容的 system 消息在该轮 user 输入和工具结果齐备之后、下一条 assistant 消息之前发送。没有工具结果时不会为该调用虚构结果。
 
 相邻同角色消息合并；reasoning、文本和工具调用成为 assistant 内容块，工具输出成为下一条 user 消息中的 `tool_result`。原历史不变。
 
-Opus 5.6 和 Sonnet 5.6 暂按各自的 5.5 配置处理，仅更新模型标识和展示名称。下文关于这两款 5.5 模型的配置也适用于对应的 5.6 条目。
+Opus 5.6 和 Sonnet 5.6 都使用 adaptive thinking，默认 effort 为 `medium`。需要少量推理时选择 `low`。这两款模型拒绝 `disabled` 和 `between_tools`，也不支持强制调用工具的 `any` 或 `tool`。显式原生参数仍交给端点处理。Opus 5.6 另有工作区数据保留要求。见 [Opus 5.6 迁移指南](https://platform.claude.com/docs/en/models/opus-5-6/migration-guide) 和 [Sonnet 5.6 迁移指南](https://platform.claude.com/docs/en/models/sonnet-5-6/migration-guide)。
 
-Fable 5.2 默认 effort 为 `high`，其余 Claude 条目为 `medium`。普通映射提供 `low`、`medium`、`high`、`xhigh`、`max` 并保留同名值，使用 adaptive thinking 并写入 `output_config.effort`。codeks 的 `ultra` 注入多代理提示词，并将 Fable 5.2 与 Opus 5.5 的原生 effort 设为 `xhigh`、Sonnet 5.5 与 Haiku 5.5 设为 `max`。
+Fable 5.2 默认 effort 为 `high`，其余 Claude 条目为 `medium`。普通映射提供 `low`、`medium`、`high`、`xhigh`、`max` 并保留同名值，使用 adaptive thinking 并写入 `output_config.effort`。codeks 的 `ultra` 注入多代理提示词，并将 Fable 与 Opus 的原生 effort 设为 `xhigh`，Sonnet 与 Haiku 设为 `max`。
 
-除上述 Magpie 模式外，别名允许逐次更新且使用 adaptive thinking 时，bridge 收到 `configuration_update.reasoning.effort` 后，在对应位置插入空内容的 `role: "system"` 消息，在该消息的 `output_config.effort` 中写入映射后的档位，并为本次请求添加 `mid-conversation-output-config-2026-07-01` beta。请求顶层的 effort 保留原值，使更新之前的前缀可以继续命中缓存。更新紧接含新输入的 user 消息时对这次回答生效；在其他位置，从下一条含新输入的 user 消息起生效，并持续到下次调整。仅含 `tool_result` 的消息不算新输入。[Anthropic 逐消息 effort 文档](https://platform.claude.com/docs/en/build-with-claude/effort-per-message)
+允许逐次更新且使用 adaptive thinking 时，`effort_updates: "per_message"` 将 `configuration_update.reasoning.effort` 转成原位置的空内容 system 消息，在该消息的 `output_config.effort` 中写入映射后的档位，并为本次请求添加 `mid-conversation-output-config-2026-07-01` beta。请求顶层的 effort 保留原值。更新紧接含新输入的 user 消息时对这次回答生效。在其他位置，从下一条含新输入的 user 消息起生效，并持续到下次调整。仅含 `tool_result` 的消息不算新输入。选择 `top_level` 时只发送最新顶层强度。[Anthropic 逐消息 effort 文档](https://platform.claude.com/docs/en/build-with-claude/effort-per-message)
 
 Fable 5.2 与 Opus 5.5 始终启用 adaptive thinking。Sonnet 5.5 的最低模式是 `between_tools`，关闭回复前的思考，但仍在工具之间返回带签名的进度说明。这些模型都拒绝 `thinking.type: "disabled"`，因此目录不把 `none` 作为可选档位。连接或模型的原生 `options.thinking.type` 设置为 `between_tools` 或 `disabled` 时，bridge 将最后一条 effort 更新映射到当前请求顶层的 `output_config.effort`，显式的原生 options 仍然优先。Sonnet 的 `between_tools` 只接受 `high` 或以下 effort，且 `thinking` 对象中不能附带 `display`、`budget_tokens` 等字段。[官方 thinking 规则](https://platform.claude.com/docs/en/build-with-claude/thinking)、[Sonnet 5.5 变更说明](https://platform.claude.com/docs/en/models/sonnet-5-5/whats-new-sonnet-5-5)
 
@@ -78,13 +78,15 @@ Claude API 上 Fable 5.2 可读取兼容账号下 Opus、Sonnet 和 Haiku 5.5 �
 
 ## 输出格式、工具与图片
 
-Responses `text.format: {type: "json_schema", schema: ...}` 转为 `output_config.format: {type: "json_schema", schema: ...}`；name/strict 不转发。schema 内容直接交给上游，随后 options 仍可覆盖原生格式。普通 `text` 不添加约束；无法表达为 Messages 的未知格式报错。
+Responses `text.format: {type: "json_schema", schema: ...}` 转为 `output_config.format: {type: "json_schema", schema: ...}`。name/strict 不转发。JSON 输出和严格工具中的 OpenAPI 布尔 `nullable` 转为 JSON Schema 的可空类型或 `anyOf`，保留同名属性及示例中的原始数据。其他约束由上游校验。显式原生 `options.output_config` 仍会整体覆盖生成的格式和 effort。
+
+对 JSON 输出或含严格工具的请求，bridge 等待终止事件后再交付输出项，期间保留心跳。工具调用须以 `tool_use` 结束。JSON 最终答复须以 `end_turn` 结束，最后一个文本块须能独立解析为 JSON。之前的文本块可能包含未完成的片段，不能拼入最终答案。缺失或非法 JSON、`schema_enforcement_failed` 或截断时丢弃受约束的整轮输出，并保留终止诊断。客户端决定是否重试。普通文本仍流式交付，可使用 `stop_sequence`。详见 [Anthropic 结构化输出故障排查](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/troubleshooting)。
 
 namespace 和 custom tool 使用共享映射。自由文本工具转换成 `{input: string}`，Lark/regex 放入描述，返回时恢复原始字符串；不添加工具专属提示词。指定工具必须能在当前工具表中解析，`tool_choice: "required"` 转为原生 `any`，不会改成 `auto`。显式 `temperature`、`top_p` 也继续发送；这些参数与具体模型、thinking 的组合是否受支持由上游判断。静默删除参数或关闭 thinking 会改变用户请求，bridge 不做这类修正。
 
 Fable 5.2 使用 `auto` 或 `none` 工具选择，并省略采样参数。Claude API 支持通过模型的 `options.speed: "fast"` 显式选择 Fast 模式。[Fable 5.2 请求限制](https://platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2)
 
-工具定义由共享转换层按历史顺序合并到顶层 `tools`，同身份的新定义覆盖旧定义，其他成员保留。每个上游工具名只对应一份最终定义；详情与取舍见 [Lite 工具声明](tools.md#lite-工具声明)。
+工具定义默认按历史顺序合并到顶层 `tools`，同身份的新定义覆盖旧定义，其他成员保留。选择 `tool_updates: "inline"` 后，后续修改作为原生 system 消息中的工具定义发出。见 [Lite 工具声明](tools.md#lite-工具声明) 与 [Anthropic 工具变更协议](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages)。
 
 有工具且未选择 `none` 时，显式 `parallel_tool_calls: false` 转为 `tool_choice.disable_parallel_tool_use: true`，显式 `true` 则转为 `false`；未指定 choice 时采用 `auto`，原生 options 仍可覆盖。这保留 Codex Lite 的外层工具调用限制，不限制一次 `exec` 内 JavaScript 的并发执行。[Claude 并行工具调用](https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use)
 

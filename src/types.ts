@@ -6,12 +6,20 @@ export type AdapterId = "gpt-responses" | "claude-messages" | "deepseek-chat" | 
 export type UnrecognizedStatePolicy = "passthrough" | "drop" | "error";
 export interface ClaudeMessagesOptions {
   thinking_mismatch: "drop_block" | "error" | "upstream_default";
+  tool_updates: "top_level" | "inline";
+  effort_updates: "top_level" | "per_message";
+  system_updates: "reminder" | "native";
 }
 /** Bridge behavior, distinct from native request-body options. */
 export interface AdapterConfig {
   "claude-messages"?: Partial<ClaudeMessagesOptions>;
 }
-export interface UpstreamConfig {
+/** Client catalog overrides, resolved per field from alias, connection and catalog. */
+interface ClientCapabilities {
+  use_responses_lite?: boolean;
+  supports_reasoning_effort_updates?: boolean;
+}
+export interface UpstreamConfig extends ClientCapabilities {
   /** The local Magpie gateway serves Claude through its Messages endpoint. */
   gateway?: "magpie";
   /** ChatGPT auth and Magpie supply default endpoints. */
@@ -28,7 +36,7 @@ export interface UpstreamConfig {
   options?: Record<string, unknown>;
   adapters?: AdapterConfig;
 }
-export interface ModelConfig {
+export interface ModelConfig extends ClientCapabilities {
   upstream: string;
   model: string;
   catalog: string;
@@ -39,8 +47,6 @@ export interface ModelConfig {
   context_window?: number;
   max_output_tokens?: number;
   input_modalities?: ("text" | "image" | "audio")[];
-  /** Override the catalog entry's reasoning effort updates for this alias. Missing catalog values default to false. */
-  supports_reasoning_effort_updates?: boolean;
   /** Replace advertised service tiers; an empty list removes tier choices. */
   service_tiers?: { id: string; name: string; description: string; [key: string]: unknown }[];
   reasoning?: { default_effort?: string; effort_map?: Record<string, string> };

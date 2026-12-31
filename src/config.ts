@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { modelProfile } from "./profiles.ts";
-import { getCatalogEntry } from "./model-catalog.ts";
-import type { BridgeConfig, ModelConfig, ResolvedModel, StateOrigin, UpstreamConfig } from "./types.ts";
+import { catalogAdapter } from "./model-catalog.ts";
+import type { BridgeConfig, ModelConfig, ModelProfile, ResolvedModel, StateOrigin, UpstreamConfig } from "./types.ts";
 import { BridgeError } from "./errors.ts";
 import { validateAdapterConfig } from "./adapter-options.ts";
 import { CHATGPT_BASE_URL } from "./chatgpt-auth.ts";
@@ -11,6 +11,11 @@ function object(value: unknown): value is Record<string, any> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 function fail(message: string): never { throw new BridgeError(`Invalid configuration: ${message}`); }
+function validateCapabilities(settings: Record<string, unknown>, location: string): void {
+  for (const field of ["use_responses_lite", "supports_reasoning_effort_updates"]) {
+    if (settings[field] !== undefined && typeof settings[field] !== "boolean") fail(`${location}: ${field} must be boolean`);
+  }
+}
 function strings(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(v => typeof v === "string" && v.length > 0);
 }
@@ -26,8 +31,12 @@ export function upstreamBaseUrl(upstream: UpstreamConfig): string {
 /** Record provenance, never policy or credentials, in portable history. */
 function origin(config: BridgeConfig, model: ModelConfig): StateOrigin {
   const connection = hash([model.upstream, upstreamBaseUrl(config.upstreams[model.upstream]).replace(/\/+$/, "")]);
-  const { adapter } = getCatalogEntry(model.catalog);
+  const adapter = catalogAdapter(model.catalog);
   return { connection, model: model.model, adapter, id: hash([connection, adapter, model.model]) };
+}
+
+function compactionMode(model: ModelConfig, profile: ModelProfile) {
+  return model.compaction?.mode ?? (profile.native_compaction_format ? "native" : "summary");
 }
 
 export function validateConfig(value: unknown): BridgeConfig {
@@ -46,6 +55,7 @@ export function validateConfig(value: unknown): BridgeConfig {
   }
   for (const [name, up] of Object.entries(value.upstreams)) {
     if (!object(up)) fail(`upstream ${name}: expected a connection object`);
+    validateCapabilities(up, `upstream ${name}`);
     if (up.gateway !== undefined && up.gateway !== "magpie") fail(`upstream ${name}: unknown gateway`);
     if (up.gateway && up.auth !== undefined) fail(`upstream ${name}: gateway cannot be combined with auth`);
     if (up.auth !== undefined) {
@@ -74,11 +84,13 @@ export function validateConfig(value: unknown): BridgeConfig {
     if (Object.keys(service).some(key => key !== "upstream")) fail(`unknown ${name} option`);
     if (value.upstreams[service.upstream].auth?.type !== "chatgpt") fail(`${name} requires a ChatGPT subscription connection`);
   }
+  // Reuse profiles for reference checks only. Callers can edit a validated config.
+  const profiles = new Map<string, ModelProfile>();
   for (const [slug, model] of Object.entries(value.models)) {
     if (!slug || !object(model) || typeof model.model !== "string" || !model.model || typeof model.upstream !== "string" || !Object.hasOwn(value.upstreams, model.upstream)) fail(`model ${slug}: model and an existing upstream are required`);
     if (typeof model.catalog !== "string" || !model.catalog) fail(`model ${slug}: catalog is required`);
     if (model.expose !== undefined && typeof model.expose !== "boolean") fail(`model ${slug}: expose must be boolean`);
-    if (model.supports_reasoning_effort_updates !== undefined && typeof model.supports_reasoning_effort_updates !== "boolean") fail(`model ${slug}: supports_reasoning_effort_updates must be boolean`);
+    validateCapabilities(model, `model ${slug}`);
     if (model.visibility !== undefined && !["list", "hide"].includes(model.visibility)) fail(`model ${slug}: visibility must be list or hide`);
     for (const field of ["context_window", "max_output_tokens"]) {
       if (model[field] !== undefined && (!Number.isSafeInteger(model[field]) || model[field] <= 0)) fail(`model ${slug}: ${field} must be a positive integer`);
@@ -102,7 +114,8 @@ export function validateConfig(value: unknown): BridgeConfig {
       if (r.default_effort !== undefined && (typeof r.default_effort !== "string" || !r.default_effort)) fail(`model ${slug}: invalid default_effort`);
       if (r.effort_map !== undefined && (!object(r.effort_map) || !Object.keys(r.effort_map).length || Object.entries(r.effort_map).some(([key, native]) => !key || typeof native !== "string" || !native))) fail(`model ${slug}: effort_map must map effort names to upstream values`);
     }
-    const profile = modelProfile(model as ModelConfig);
+    const profile = modelProfile(model as ModelConfig, value.upstreams[model.upstream]);
+    profiles.set(slug, profile);
     if (value.upstreams[model.upstream].gateway === "magpie" && profile.id !== "claude-messages") {
       fail(`model ${slug}: the Magpie gateway requires a claude-messages catalog entry`);
     }
@@ -129,19 +142,20 @@ export function validateConfig(value: unknown): BridgeConfig {
   }
   // References are directional. Validate decodability, not provider compatibility.
   const config = value as BridgeConfig;
-  for (const [slug, model] of Object.entries(config.models)) {
-    const target = modelProfile(model);
+  for (const [slug, target] of profiles) {
+    const model = config.models[slug];
     for (const [field, format] of [["reasoning_from", "reasoning_format"], ["native_compaction_from", "native_compaction_format"]] as const) {
       for (const name of model.replay?.[field] ?? []) {
-        if (!Object.hasOwn(config.models, name)) fail(`model ${slug}: unknown replay source ${name}`);
-        const source = modelProfile(config.models[name]);
+        const source = profiles.get(name);
+        if (!source) fail(`model ${slug}: unknown replay source ${name}`);
         if (!target[format] || source[format] !== target[format]) fail(`model ${slug}: cannot decode ${field} source ${name}`);
       }
     }
   }
-  for (const slug of Object.keys(config.models)) {
-    const executor = resolveCompactionModel(config, resolveModel(config, slug));
-    if (executor.compaction.mode === "native" && !executor.profile.native_compaction_format) fail(`model ${slug}: compaction model ${executor.slug} has no native compaction representation`);
+  for (const [slug, profile] of profiles) {
+    const model = config.models[slug];
+    const executor = model.compaction?.model ?? slug;
+    if (compactionMode(model, profile) === "native" && !profiles.get(executor)!.native_compaction_format) fail(`model ${slug}: compaction model ${executor} has no native compaction representation`);
   }
   return config;
 }
@@ -151,9 +165,19 @@ export async function loadConfig(path: string): Promise<BridgeConfig> {
 export function resolveModel(config: BridgeConfig, slug: string): ResolvedModel {
   if (typeof slug !== "string" || !Object.hasOwn(config.models, slug)) throw new BridgeError("Unknown model. Use GET /v1/models to list exposed models.");
   const model = config.models[slug];
-  const profile = modelProfile(model);
+  const profile = modelProfile(model, config.upstreams[model.upstream]);
   const source = origin(config, model);
-  const allowed = (names: string[] = []) => new Set([source.id, ...names.map(name => origin(config, config.models[name]).id)]);
+  // Both replay policies can reference the same aliases. Hash each source once.
+  const sources = new Map([[slug, source.id]]);
+  const allowed = (names: string[] = []) => {
+    const ids = new Set([source.id]);
+    for (const name of names) {
+      const id = sources.get(name) ?? origin(config, config.models[name]).id;
+      sources.set(name, id);
+      ids.add(id);
+    }
+    return ids;
+  };
   return {
     slug, config: model, upstream: config.upstreams[model.upstream], profile, origin: source,
     replay: {
@@ -161,7 +185,7 @@ export function resolveModel(config: BridgeConfig, slug: string): ResolvedModel 
       unrecognized: model.replay?.unrecognized ?? "passthrough",
     },
     compaction: {
-      mode: model.compaction?.mode ?? (profile.native_compaction_format ? "native" : "summary"),
+      mode: compactionMode(model, profile),
       native_replay: model.compaction?.native_replay ?? !!profile.native_compaction_format,
     },
   };

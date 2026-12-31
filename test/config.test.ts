@@ -79,15 +79,19 @@ test("configuration validates local references and formats without guessing endp
 test("adapter settings resolve from model, connection, and adapter defaults", () => {
   const c = config();
   c.models.first.catalog = "claude-sonnet-5-5";
+  const defaults = { tool_updates: "top_level", effort_updates: "per_message", system_updates: "reminder" };
   assert.deepEqual(resolveClaudeOptions(resolveModel(c, "first")), {
+    ...defaults,
     thinking_mismatch: "drop_block",
   });
   c.upstreams.a.adapters = { "claude-messages": { thinking_mismatch: "error" } };
   assert.deepEqual(resolveClaudeOptions(resolveModel(validateConfig(c), "first")), {
+    ...defaults,
     thinking_mismatch: "error",
   });
   c.models.first.adapters = { "claude-messages": { thinking_mismatch: "upstream_default" } };
   assert.deepEqual(resolveClaudeOptions(resolveModel(validateConfig(c), "first")), {
+    ...defaults,
     thinking_mismatch: "upstream_default",
   });
 });

@@ -12,10 +12,21 @@ npm run build
 npm run check
 ```
 
+## 本地性能测量
+
+在源码仓库用同一版本 Node.js 运行以下脚本。各脚本只使用合成输入，预热后按多批测量的中位数比较，不访问模型服务。微基准只覆盖对应的本地步骤，不能预测上游排队、生成或网络耗时。
+
+| 命令 | 范围 |
+| --- | --- |
+| `node benchmarks/history.mjs` | GPT 与 Claude 的长历史转换，输出请求体摘要用于核对前后是否一致 |
+| `node benchmarks/routing.mjs` | 目录、配置与模型路由解析 |
+| `node benchmarks/stream.mjs` | SSE 分块解析、流式写入和仅收集输出 |
+| `node benchmarks/capture.mjs` | 捕获开关、请求预览、并发分块与内存软上限 |
+
 ## 测试覆盖什么
 
 - 工具：普通函数、namespace、自定义工具的原始字符串、Lark/regex 描述、名称冲突与超长名称、加密 schema 关键字的清理。
-- Lite：工具声明原位传给 GPT；Claude/DeepSeek 将增量 schema 按历史合并为唯一的最新顶层定义，保留其他成员、原历史与默认 namespace 身份；header、all-turns 和原生压缩前缀保持。
+- Lite 工具声明默认原位传给 GPT。Claude 默认和 DeepSeek 一样合并最新工具定义，Claude 也可以按回合发送原生工具变更。测试覆盖逐项开关、完整空表、名称冲突、历史重放、委托压缩及延迟复述。
 - 流：跨字节分块的 UTF-8、CR/LF、SSE 多行数据、结束标记、非法 JSON。
 - Responses 输出：先 added 后 delta/done、完整历史项、usage、reasoning carrier、原生消息 phase（含 `partial_answer`）、缺省 phase 与 `end_turn` 的关系、摘要分段索引和最终数组一致、明文多代理参数、失败时不执行尚未提交的工具。
 - 配置与目录：有限 key、原始 GPT 条目保留、第三方精调、别名与部署名分离、窗口覆盖、effort 映射及默认值、catalog 与出站参数一致、options 覆盖顺序。
@@ -138,7 +149,7 @@ TypeScript 检查和普通测试通过，客户端场景各在两个现成二进
 
 2026-10-26（America/Los_Angeles），用公开合成历史验证 GPT-6-Luna、官方 Claude Haiku 5.5 与 DeepSeek Flash，均使用 medium effort；Claude 探测将缓存 TTL 设为 5 分钟。每次模型切换都追加新版本的 `exec` 描述，历史同时包含别名调用和失败调用的 `cxbt1_` 载体。
 
-- Claude 的同名工具只发送最后一份顶层定义。真实 thinking 生成后改变工具定义，下一次请求仍返回 HTTP 200，并明确报告 `thinking_dropped`、原因 `prefix_binding_mismatch`。这是接受顶层更新的实际代价，不是推理上下文无损的保证。
+- Claude 默认将同名工具合并到顶层，只发送最后一份定义。真实 thinking 生成后改变顶层工具定义，下一次请求可能仍返回 HTTP 200，并报告 `thinking_dropped` 和 `prefix_binding_mismatch`。在支持原生增量的端点上，用 `tool_updates: "inline"` 可保留原工具前缀。对照时应同时检查缓存读取量、服务端输入变换报告和工具调用结果。
 - Claude → DeepSeek → GPT → Claude 连续请求全部成功。GPT 的两组调用与结果 ID 均为 48 字符；切回后仍可按原载体回放，客户端输入未被改写。另一次 GPT 探测确认失败调用的保留身份与诊断可被接受。
 - `test/tool-alias-e2e.test.ts` 用真实 codeks 0.164 与本地假上游，分别验证 Claude、DeepSeek 的工具执行与持久化、切到 GPT 两轮、再切回。实际客户端生成了不同版本的 `exec` 声明，转换后的工具表仅含最新定义，同时覆盖 call/result 配对与稳定 ID。
 

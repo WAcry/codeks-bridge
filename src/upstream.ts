@@ -5,8 +5,10 @@ import type { Api, UpstreamConfig } from "./types.ts";
 import { upstreamBaseUrl } from "./config.ts";
 import { refreshChatgptCredentials } from "./chatgpt-auth.ts";
 
+type UpstreamRoute = { upstream: UpstreamConfig; profile: { api: Api; model_info?: { use_responses_lite?: boolean } } };
+
 /** base_url includes any API version prefix; path is appended, never resolved from /. */
-export async function upstreamFetch(route: { upstream: UpstreamConfig; profile: { api: Api } }, path: string, body: unknown, signal: AbortSignal, requestHeaders?: Headers, protocolHeaders?: Record<string, string | string[]>, fetch: typeof globalThis.fetch = globalThis.fetch, recoverAuth = true): Promise<Response> {
+export async function upstreamFetch(route: UpstreamRoute, path: string, body: unknown, signal: AbortSignal, requestHeaders?: Headers, protocolHeaders?: Record<string, string | string[]>, fetch: typeof globalThis.fetch = globalThis.fetch, recoverAuth = true): Promise<Response> {
   signal.throwIfAborted();
   const url = upstreamBaseUrl(route.upstream).replace(/\/+$/, "") + "/" + path.replace(/^\/+/, "");
   const headers = await upstreamHeaders(route.upstream, route.profile.api, signal, requestHeaders, fetch);
@@ -18,6 +20,8 @@ export async function upstreamFetch(route: { upstream: UpstreamConfig; profile: 
       ? [...new Set([...(headers.get(name)?.split(",") ?? []), ...value].map(v => v.trim()).filter(Boolean))].join(",")
       : value);
   }
+  // A client or connection can still send a stale Lite flag after a model switch.
+  if (route.profile.model_info?.use_responses_lite === false) headers.delete("x-openai-internal-codex-responses-lite");
   const payload = JSON.stringify(body);
   const call = captureUpstream(url, headers, payload);
   const idle = new AbortController();

@@ -14,29 +14,55 @@
   <span class="brand" title="codeks-bridge inspector">bridge 检查器</span>
   <span id="conn" class="chip dim">连接中…</span>
   <button id="capture" type="button" class="btn capture" disabled>开始捕获</button>
-  <button id="clear" type="button" class="btn" title="删除所有已捕获的记录">清空</button>
+  <span id="mem" class="mem"></span>
+  <details id="models" class="pop"><summary class="btn">模型</summary><div class="pop-body" id="models-body"></div></details>
+  <span class="grow"></span>
+  <button id="export-results" type="button" class="btn" title="仅导出当前筛选结果，包含完整请求和响应" disabled>导出筛选</button>
   <button id="export-all" type="button" class="btn" title="下载全部记录（可再导入离线查看）">导出全部</button>
   <button id="import" type="button" class="btn" title="打开导出文件离线查看；也可以把文件拖到页面上">导入</button>
   <button id="live" type="button" class="btn" hidden>返回实时</button>
   <input id="import-file" type="file" accept=".json,application/json" hidden>
-  <span id="mem" class="mem"></span>
-  <details id="models" class="pop"><summary class="btn">模型</summary><div class="pop-body" id="models-body"></div></details>
-  <span class="grow"></span>
-  <input id="filter" class="filter" type="search" placeholder="筛选：模型 / 线程 / 预览 / 状态（按 / 聚焦）" autocomplete="off">
-  <span id="chips" class="chips"></span>
-  <button id="group" type="button" class="btn toggle" title="按 thread_id（或 session_id）分组">按线程分组</button>
+  <button id="clear" type="button" class="btn clear" title="删除所有已捕获的记录">清空</button>
 </header>
 <div id="banner" class="banner" hidden></div>
 <main id="main" class="main">
-  <section class="list-pane">
-    <div id="list-info" class="list-info"></div>
-    <div id="list" class="list" tabindex="0"></div>
+  <section class="list-pane" aria-label="请求记录">
+    <div class="list-tools">
+      <div class="filter-row">
+        <input id="filter" class="filter" type="search" aria-label="搜索请求" placeholder="搜索模型、线程、预览或 #序号  /" autocomplete="off">
+        <select id="sort" aria-label="排序方式">
+          <option value="newest">最新在前</option>
+          <option value="slowest">耗时最长</option>
+          <option value="cache">命中率最低</option>
+          <option value="input">输入最多</option>
+        </select>
+        <button id="reset" type="button" class="btn" title="重置筛选和排序">重置</button>
+      </div>
+      <div class="chips" id="chips">
+        <button id="scope" type="button" class="btn toggle on" hidden></button>
+      </div>
+      <div id="metrics" class="metrics" hidden></div>
+    </div>
+    <div class="list-bar">
+      <div id="list-info" class="list-info"></div>
+      <button id="group" type="button" class="btn toggle" title="按 thread_id 或 session_id 分组">按线程分组</button>
+    </div>
+    <div id="list" class="list" tabindex="0" aria-label="请求列表"></div>
   </section>
   <div id="splitter" class="splitter" title="拖动调整宽度"></div>
-  <section id="detail" class="detail">
-    <div id="boot" class="empty">
-      <p>正在加载…</p>
-      <p class="dim">如果一直停留在这里：请通过 bridge 提供的 /inspect/ 地址打开本页（浏览器不允许从本地文件加载 ES 模块）。</p>
+  <section class="workspace" aria-label="请求详情">
+    <nav class="record-nav" id="record-nav" aria-label="切换记录" hidden>
+      <button id="back" class="btn" type="button">‹ 列表</button>
+      <span id="position" class="dim"></span>
+      <span class="grow"></span>
+      <button id="prev" class="btn" type="button">上一条</button>
+      <button id="next" class="btn" type="button">下一条</button>
+    </nav>
+    <div id="detail" class="detail">
+      <div id="boot" class="empty">
+        <p>正在加载…</p>
+        <p class="dim">如果一直停留在这里：请通过 bridge 提供的 /inspect/ 地址打开本页（浏览器不允许从本地文件加载 ES 模块）。</p>
+      </div>
     </div>
   </section>
 </main>
@@ -53,6 +79,6 @@
   </form>
 </dialog>
 <div id="drop" class="drop" hidden>松开以导入导出文件</div>
-<div id="toast" class="toast"></div>
+<div id="toast" class="toast" role="status"></div>
 </body>
 </html>

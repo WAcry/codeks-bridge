@@ -24,7 +24,9 @@ flowchart LR
 
 优先匹配最新 Codex 的 GPT 默认行为，以 OpenAI 订阅、AWS 和 Azure 的使用场景为基准。当前模型条目使用 Responses Lite 和 Code Mode Only，保留各自的多代理配置。目录固定到已审阅的来源版本，不随用户本机二进制或订阅账号变化。
 
-Lite 仍调用 `/responses` 并返回 Responses SSE。完整工具 schema 位于历史中的 `additional_tools` 项，普通函数和 custom 工具归入默认 `functions` namespace。GPT 路径保留这些声明的位置、顺序、schema 和 grammar，并发送 `x-openai-internal-codex-responses-lite: true`。Claude、DeepSeek 与 Gemini 按历史顺序将各批定义合并到顶部，同 namespace 与工具名只保留最新定义，未变的其他成员保留。声明不会变成 user reminder。中途提醒保留所在对话位置；若插在一次完整的工具交换内，则移至该批结果之后，以满足目标协议的配对要求。
+Lite 仍调用 `/responses` 并返回 Responses SSE。完整工具 schema 位于历史中的 `additional_tools` 项，普通函数和 custom 工具归入默认 `functions` namespace。GPT 路径保留这些声明的位置、顺序、schema 和 grammar，并发送 `x-openai-internal-codex-responses-lite: true`。Claude、DeepSeek 与 Gemini 默认按历史顺序合并到顶部，同 namespace 与工具名只保留最新定义，保留未变的其他成员。Claude 可选择保留首轮工具表，将后续差异逐轮发送。声明不会变成 user reminder。若中途提醒插在一次完整的工具交换内，则移至该批结果之后，以满足目标协议的配对要求。
+
+客户端目录通过 `use_responses_lite` 和 `supports_reasoning_effort_updates` 分别控制客户端协议和逐次推理强度更新。两者均支持别名、连接、目录三级配置。上游协议由 adapter 单独处理，例如 Claude 可以接收客户端增量，只向上游发送最新工具表和顶层 effort，也可以逐项启用原生增量。参见 [Adapter 专用行为](config.md#adapter-专用行为)。
 
 已核对 Codex `0.163.0`：Lite 设置 `reasoning.context: "all_turns"` 和 `parallel_tool_calls: false`。bridge 保留客户端传入值，原生 options 仍可按配置覆盖普通参数。reasoning 的来源筛选与服务端 context 语义是两件事：前者决定发送哪些载荷，后者决定 GPT 如何使用它们。原生压缩与随后的复述保留源 Lite 工具声明及 transport 标记。
 

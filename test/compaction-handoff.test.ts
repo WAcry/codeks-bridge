@@ -62,7 +62,8 @@ test("handoff exports persist privately with separate usage and do not mutate in
   assert.equal(files.length, 1);
   assert.match(files[0], /^[a-f0-9]{64}\.json$/);
   const path = join(f.directory, files[0]);
-  assert.equal((await stat(path)).mode & 0o777, 0o600);
+  // Windows reports synthesized mode bits and controls access through ACLs.
+  if (process.platform !== "win32") assert.equal((await stat(path)).mode & 0o777, 0o600);
   assert.deepEqual(JSON.parse(await readFile(path, "utf8")), { summary: "Synthetic detailed handoff.", usage });
   const restarted = new CompactionHandoffStore(f.config, f.backends);
   await restarted.materialize(f.context);
