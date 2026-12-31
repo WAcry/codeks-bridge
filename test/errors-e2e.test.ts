@@ -29,16 +29,20 @@ async function stop(server: Server) {
   await new Promise<void>(resolve => server.close(() => resolve()));
 }
 
-interface Scenario {
+type Scenario = {
   name: string;
   status?: number;
-  error: Record<string, unknown>;
   message: RegExp;
   requests?: number;
   errorInfo?: string;
-}
+} & ({ error: Record<string, unknown>; claudeStop?: never } | { claudeStop: string; error?: never });
 
 const scenarios: Scenario[] = [
+  {
+    name: "Claude schema enforcement failure terminates a real client turn without automatic replay",
+    claudeStop: "schema_enforcement_failed",
+    message: /schema_enforcement_failed/, errorInfo: "invalid_prompt",
+  },
   {
     name: "HTTP model not found stops without retrying",
     status: 404,
@@ -111,10 +115,19 @@ for (const scenario of scenarios) {
     const failures: unknown[] = [];
     const upstream = createServer(async (req, res) => {
       try {
-        assert.equal(req.url, "/v1/responses");
+        assert.equal(req.url, scenario.claudeStop ? "/v1/messages" : "/v1/responses");
         for await (const _chunk of req) { /* Drain the request before replying. */ }
         upstreamRequests++;
-        if (scenario.status !== undefined) {
+        if (scenario.claudeStop) {
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          res.end([
+            { type: "message_start", message: { usage: { input_tokens: 1, output_tokens: 0 } } },
+            { type: "content_block_start", index: 0, content_block: { type: "text", text: "{}" } },
+            { type: "content_block_stop", index: 0 },
+            { type: "message_delta", delta: { stop_reason: scenario.claudeStop }, usage: { output_tokens: 2 } },
+            { type: "message_stop" },
+          ].map(event => formatSse(event)).join(""));
+        } else if (scenario.status !== undefined) {
           res.writeHead(scenario.status, { "content-type": "application/json" });
           res.end(JSON.stringify({ error: scenario.error }));
         } else {
@@ -131,7 +144,12 @@ for (const scenario of scenarios) {
     t.after(() => stop(upstream));
     const config: BridgeConfig = {
       upstreams: { test: { base_url: `http://127.0.0.1:${upstreamPort}/v1` } },
-      models: { "error-probe": { catalog: "gpt-6.1-sol", upstream: "test", model: "synthetic-deployment" } },
+      models: { "error-probe": {
+        catalog: scenario.claudeStop ? "claude-sonnet-5-6" : "gpt-6.1-sol", upstream: "test", model: "synthetic-deployment",
+        ...(scenario.claudeStop ? { options: { output_config: { format: {
+          type: "json_schema", schema: { type: "object", properties: {}, additionalProperties: false },
+        } } } } : {}),
+      } },
     };
     const bridge = createBridgeServer(config);
     bridge.on("request", (req) => { if (req.method === "POST") clientRequests++; });
@@ -181,7 +199,7 @@ for (const scenario of scenarios) {
         (record.payload.type === "error" ? record.payload : record.payload.error)?.codex_error_info === scenario.errorInfo),
         "The real client must retain the specific error classification");
       // Codex intentionally excludes sensitive misalignment details from rollout storage.
-      if (scenario.error.misalignment) assert.ok(!JSON.stringify(records).includes("Synthetic explanation"));
+      if (scenario.error?.misalignment) assert.ok(!JSON.stringify(records).includes("Synthetic explanation"));
     }
   });
 }

@@ -5,7 +5,7 @@ import test from "node:test";
 import { responsesBody, runResponses } from "../src/backends/responses.ts";
 import { decodeReasoning, encodeReasoning } from "../src/carrier.ts";
 import { formatSse } from "../src/sse.ts";
-import { ResponsesIncompleteError } from "../src/errors.ts";
+import { BridgeError, ResponsesIncompleteError, ResponsesStreamError } from "../src/errors.ts";
 import { resolveModel, validateConfig } from "../src/config.ts";
 import type { BackendContext } from "../src/types.ts";
 import { ResponseWriter } from "../src/writer.ts";
@@ -164,6 +164,90 @@ test("failed, incomplete and disconnected streams do not release tool calls", as
       await assert.rejects(runResponses(context({ route: { ...route, upstream: { ...route.upstream, base_url: base } } }), writer));
       assert.equal(events.some((event) => event.type === "response.output_item.done"), false);
       assert.equal(writer.toolCallCount, 0);
+    });
+  }
+});
+
+test("completed Responses reject unfinished or repeated client tool items before releasing any calls", async () => {
+  const first = { type: "function_call", name: "read", call_id: "call_first", arguments: "{}" };
+  const done = (item: unknown, output_index = 1) => ({ type: "response.output_item.done", output_index, item });
+  const response = { id: "resp_tools", status: "completed", usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } };
+  const end = (output?: unknown[]) => ({ type: "response.completed", response: { ...response, output } });
+  for (const item of [
+    { type: "function_call", name: "read", arguments: '{"key":"synthetic_argument"}', status: "incomplete" },
+    { type: "custom_tool_call", name: "edit", input: "synthetic_argument", status: "in_progress" },
+    { type: "tool_search_call", execution: "client", arguments: { query: "synthetic_argument" }, status: "failed" },
+  ]) {
+    const bad = { ...item, call_id: "call_second" };
+    const good = { ...bad, status: "completed" };
+    for (const payload of [
+      { ...response, output: [first, bad] },
+      { ...response, usage: undefined, output: [first, bad] },
+      [end([first, bad])],
+      [done(first, 0), done(bad), end()],
+      [done(first, 0), done(bad), end([first, good])],
+      [done(first, 0), done(good), end([first, bad])],
+      [done(first, 0), done(good), done({ ...good, call_id: "call_other" }), end([first, good])],
+    ]) {
+      await fakeUpstream(payload, async (base) => {
+        const { writer, events } = capture();
+        await assert.rejects(runResponses(context({ route: { ...route, upstream: { ...route.upstream, base_url: base } } }), writer), error => {
+          assert(error instanceof BridgeError);
+          assert.equal(error.code, "invalid_prompt");
+          assert.equal(error.status, 400);
+          assert.match(error.message, /incomplete|repeated/);
+          assert.doesNotMatch(error.message, /synthetic_argument/);
+          writer.fail({ code: error.code, message: error.message });
+          return true;
+        });
+        assert.equal(events.some(event => event.item || event.type === "response.completed"), false);
+        assert.deepEqual(writer.outputItems, []);
+      });
+    }
+  }
+});
+
+test("native client tool search accepts absent or null status and a terminal that omits prior items", async () => {
+  const call = { type: "tool_search_call", execution: "client", arguments: { query: "read" }, call_id: "call_search" };
+  for (const status of [undefined, null, "completed"]) {
+    await fakeUpstream([
+      { type: "response.output_item.added", output_index: 0, item: { ...call, status: "in_progress" } },
+      { type: "response.output_item.done", output_index: 0, item: { ...call, status } },
+      { type: "response.completed", response: { id: "resp_search", status: "completed", output: [],
+        usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } },
+    ], async base => {
+      const { writer, events } = capture();
+      const result = await runResponses(context({ route: { ...route, upstream: { ...route.upstream, base_url: base } } }), writer);
+      assert.equal(result.endTurn, false);
+      assert.equal(events.length, 0);
+      writer.complete(result.usage, result.endTurn);
+      assert.deepEqual(events.map(event => event.type), ["response.output_item.added", "response.output_item.done", "response.completed"]);
+      assert.equal(writer.toolCallCount, 1);
+    });
+  }
+});
+
+test("native failure and incomplete diagnostics take priority over tool item status", async () => {
+  const item = { type: "tool_search_call", execution: "client", arguments: { query: "read" }, call_id: "call_a", status: "incomplete" };
+  const done = { type: "response.output_item.done", output_index: 0, item };
+  for (const terminal of [
+    { status: "incomplete", incomplete_details: { reason: "max_output_tokens" } },
+    { status: "failed", error: { code: "future_code", message: "Synthetic failure" } },
+  ]) {
+    const response = { id: "resp_search", ...terminal, output: [item] };
+    const end = { type: `response.${terminal.status}`, response };
+    for (const payload of [[end], [done, done, end]]) await fakeUpstream(payload, async base => {
+      const { writer, events } = capture();
+      await assert.rejects(runResponses(context({ route: { ...route, upstream: { ...route.upstream, base_url: base } } }), writer), error => {
+        if (error instanceof ResponsesIncompleteError) writer.nativeIncomplete(error.response, error.event);
+        else {
+          assert(error instanceof ResponsesStreamError && error.response);
+          writer.nativeFailed(error.response, error.event);
+        }
+        return true;
+      });
+      assert.deepEqual(events, [{ ...end, response: { ...response, model: "test" } }]);
+      assert.deepEqual(writer.outputItems, []);
     });
   }
 });

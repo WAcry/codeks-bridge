@@ -80,7 +80,9 @@ Claude API 上 Fable 5.2 可读取兼容账号下 Opus、Sonnet 和 Haiku 5.5 �
 
 Responses `text.format: {type: "json_schema", schema: ...}` 转为 `output_config.format: {type: "json_schema", schema: ...}`。name/strict 不转发。JSON 输出和严格工具中的 OpenAPI 布尔 `nullable` 转为 JSON Schema 的可空类型或 `anyOf`，保留同名属性及示例中的原始数据。其他约束由上游校验。显式原生 `options.output_config` 仍会整体覆盖生成的格式和 effort。
 
-对 JSON 输出或含严格工具的请求，bridge 等待终止事件后再交付输出项，期间保留心跳。工具调用须以 `tool_use` 结束。JSON 最终答复须以 `end_turn` 结束，最后一个文本块须能独立解析为 JSON。之前的文本块可能包含未完成的片段，不能拼入最终答案。缺失或非法 JSON、`schema_enforcement_failed` 或截断时丢弃受约束的整轮输出，并保留终止诊断。客户端决定是否重试。普通文本仍流式交付，可使用 `stop_sequence`。详见 [Anthropic 结构化输出故障排查](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/troubleshooting)。
+对 JSON 输出或含严格工具的请求，bridge 等待终止事件后再交付输出项，期间保留心跳。工具调用须以 `tool_use` 结束。JSON 最终答复须以 `end_turn` 结束，最后一个文本块须能独立解析为 JSON。之前的文本块可能包含未完成的片段，不能拼入最终答案。缺失或非法 JSON、`schema_enforcement_failed` 或截断时丢弃受约束的整轮输出，并保留终止诊断。普通文本仍流式交付，可使用 `stop_sequence`。
+
+收到 `message_delta.delta.stop_reason: "schema_enforcement_failed"` 时立即终止。对 codeks 使用其已有的不可重试分类 `invalid_prompt`，流内返回 `response.failed`，未建流时返回 HTTP 400。这个分类用于阻止自动重放。原请求仍可能合法，错误消息和 `error.upstream.body` 保留原生终止原因。手动重试前先核对服务端工具是否已经运行，避免重复操作。若反复出现，检查指令和 schema 的要求是否一致。详见 [Anthropic 结构化输出故障排查](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/troubleshooting)。
 
 namespace 和 custom tool 使用共享映射。自由文本工具转换成 `{input: string}`，Lark/regex 放入描述，返回时恢复原始字符串；不添加工具专属提示词。指定工具必须能在当前工具表中解析，`tool_choice: "required"` 转为原生 `any`，不会改成 `auto`。显式 `temperature`、`top_p` 也继续发送；这些参数与具体模型、thinking 的组合是否受支持由上游判断。静默删除参数或关闭 thinking 会改变用户请求，bridge 不做这类修正。
 
@@ -93,6 +95,8 @@ Fable 5.2 使用 `auto` 或 `none` 工具选择，并省略采样参数。Claude
 用户与工具结果都可带图片。HTTP(S) URL 和 JPEG、PNG、GIF、WebP 的 base64 data URL 转为原生 image block，bridge 不下载图片。图片能力、尺寸和 schema 限制交给上游，不能转换的内容类型明确报错。空工具结果仍发送 `tool_result` 及原调用 ID，只省略空的 `content` 数组，不添加占位文字。
 
 工具参数分片先拼接、解析，在对应 `content_block_stop` 按原顺序交给 writer 缓存，完整 `message_stop` 后才交付客户端。工具之后的 thinking 和文字一起缓冲，保留签名所依赖的块顺序。`tool_use`、`pause_turn` 返回 `end_turn: false`；输出截断或 refusal 返回失败，不交付部分工具调用。`model_context_window_exceeded` 转为 `context_length_exceeded`，同样不交付工具调用；后续是否压缩或重试由 codeks 决定。
+
+同一响应中重复的工具调用 ID、覆盖尚未结束的内容块或终止后继续生成内容都视为协议错误，丢弃待交付的调用。
 
 ## 缓存与压缩
 

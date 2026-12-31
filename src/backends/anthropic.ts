@@ -258,6 +258,7 @@ export const runAnthropic: Backend = async (context, writer) => {
   const constrained = jsonOutput || tools.entries.some(tool => tool.strict === true);
   if (constrained) writer.beginToolOutput();
   const blocks = new Map<number, { value: Block; json: string; continuationBefore?: string }>();
+  const toolIds = new Set<string>();
   let pendingContinuation = continuationBefore;
   let rawUsage: Block = {};
   let started = false;
@@ -269,12 +270,25 @@ export const runAnthropic: Backend = async (context, writer) => {
   for await (const { json: event } of parseJsonSse(response.body)) {
     if (event.type === "error") throw upstreamError(undefined, event, response.headers);
     if (event.type === "ping") { writer.keepalive(); continue; }
+    if (event.type === "message_delta" && event.delta?.stop_reason === "schema_enforcement_failed") {
+      // An unknown Responses error code would replay this turn automatically.
+      // Stop here so even a subsequent disconnect cannot replace the terminal failure.
+      throw new BridgeError(
+        "Messages reported schema_enforcement_failed. The output was discarded. Check the schema and any server-side tool effects before retrying.",
+        "invalid_prompt", 400, undefined, { upstream: { body: event } },
+      );
+    }
+    if ((stopped || stopEvent) && (event.type === "message_start" || event.type === "content_block_start" ||
+        event.type === "content_block_delta" || event.type === "content_block_stop" || event.delta?.stop_reason != null)) {
+      throw new BridgeError("Messages sent conflicting events after the response ended. Tool calls were discarded.");
+    }
     if (event.type === "message_start") {
       validateUsage(event.message?.usage, ["input_tokens", "output_tokens"]);
       started = true;
       rawUsage = { ...rawUsage, ...event.message?.usage };
     } else if (event.type === "content_block_start") {
       const value: Block = { ...event.content_block };
+      if (blocks.has(event.index)) throw new BridgeError("Messages restarted an unfinished output block.");
       if (!["text", "thinking", "redacted_thinking", "tool_use"].includes(value.type)) {
         throw new BridgeError(`Unsupported Messages output block: ${String(value.type)}.`);
       }
@@ -286,6 +300,10 @@ export const runAnthropic: Backend = async (context, writer) => {
       if (value.type === "tool_use") {
         sawTool = true;
         writer.beginToolOutput();
+        if (typeof value.id === "string") {
+          if (toolIds.has(value.id)) throw new BridgeError("Messages repeated a tool call ID. Tool calls were discarded.");
+          toolIds.add(value.id);
+        }
       }
     } else if (event.type === "content_block_delta") {
       const block = blocks.get(event.index);
@@ -342,9 +360,6 @@ export const runAnthropic: Backend = async (context, writer) => {
     toolError ? `${message} ${toolError}` : message, code, status, undefined, stopEvent && { upstream: { body: stopEvent } },
   );
   const stopReason = stopEvent?.delta.stop_reason;
-  if (stopReason === "schema_enforcement_failed") {
-    throw failure("Messages reported schema_enforcement_failed. The response was discarded.");
-  }
   if (stopReason === "model_context_window_exceeded") {
     throw failure("Messages reached the model context window before completing the response.", "context_length_exceeded", 400);
   }

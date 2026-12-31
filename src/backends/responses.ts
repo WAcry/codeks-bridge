@@ -7,7 +7,7 @@ import { parseJsonSse } from "../sse.ts";
 import { toolItemForResponses } from "../tool-calls.ts";
 import { upstreamFetch } from "../upstream.ts";
 import type { Backend, BackendContext } from "../types.ts";
-import type { Usage } from "../writer.ts";
+import { isClientToolCall, type Usage } from "../writer.ts";
 import { standardResponsesRequest } from "./responses-lite.ts";
 
 /** Replay complete content, never a server-side item reference. */
@@ -97,6 +97,12 @@ function completedUsage(response: Record<string, any>): Usage {
   return usageFrom(response.usage);
 }
 
+function checkClientToolStatus(item: Record<string, any>, source: string): void {
+  if (isClientToolCall(item) && item.status != null && item.status !== "completed") {
+    throw new BridgeError(`${source} contained an incomplete ${item.type}. Expected tool status "completed".`);
+  }
+}
+
 /** Transform only bridge-owned fields; native events keep their original shape. */
 export const runResponses: Backend = async (context, writer) => {
   writer.useNativeResponses();
@@ -104,6 +110,7 @@ export const runResponses: Backend = async (context, writer) => {
     context.responsesLite ? { "x-openai-internal-codex-responses-lite": "true" } : undefined, context.fetch);
   context.onAccepted?.(response.headers);
   const states = new Map<number, { item: Record<string, any>; added: boolean; done: boolean }>();
+  let duplicateToolDone = false;
   const phases = new Map<number, string>();
   let pendingPhase: { index: number; item: Record<string, any> } | undefined;
   let held: Record<string, any>[] = [];
@@ -162,6 +169,11 @@ export const runResponses: Backend = async (context, writer) => {
     const index = event.output_index ?? 0;
     const item = itemFor(event.item, index);
     const state = states.get(index) ?? { item, added: false, done: false };
+    if (state.done && (isClientToolCall(state.item) || isClientToolCall(item))) {
+      // Keep the first done item. A failed or incomplete terminal still owns the diagnostic.
+      duplicateToolDone ||= event.type === "response.output_item.done";
+      return;
+    }
     if (event.type === "response.output_item.done" && !state.added) {
       emit({ type: "response.output_item.added", output_index: index, item });
       state.added = true;
@@ -173,10 +185,14 @@ export const runResponses: Backend = async (context, writer) => {
     emit({ ...event, item });
   }
 
-  function reconcileOutput(result: Record<string, any>): void {
+  function reconcileOutput(result: Record<string, any>, incomplete = false): void {
     // codeks persists item events, not the terminal response.output. This also
     // applies to partial history returned only by an incomplete terminal event.
     for (const [index, item] of (result.output ?? []).entries()) {
+      if (incomplete && isClientToolCall(item)) {
+        releasePhase("commentary");
+        break;
+      }
       if (!states.get(index)?.done) outputEvent({ type: "response.output_item.done", output_index: index, item });
     }
   }
@@ -188,19 +204,25 @@ export const runResponses: Backend = async (context, writer) => {
       throw responsesStreamError(responseFor(result), response.headers, event);
     }
     if (event.type === "response.incomplete" || result?.status === "incomplete") {
-      reconcileOutput(result);
+      reconcileOutput(result, true);
       releasePhase();
       throw new ResponsesIncompleteError(responseFor(result), event);
     }
     if (result?.status !== "completed") {
       throw new BridgeError("The upstream did not return a completed response", "stream_error", 502);
     }
+    if (duplicateToolDone) throw new BridgeError("Responses repeated a client tool done event at the same output index.");
+    // The terminal array can omit a streamed item or disagree with its done status.
+    for (const state of states.values()) {
+      if (state.done) checkClientToolStatus(state.item, "response.output_item.done");
+    }
+    for (const item of result.output ?? []) checkClientToolStatus(item, "response.completed.output");
     const usage = completedUsage(result);
     reconcileOutput(result);
     for (const state of states.values()) {
       if (!state.done) throw new BridgeError("The upstream completed with an unfinished output item", "stream_error", 502);
     }
-    const hasCalls = [...states.values()].some(({ item }) => ["function_call", "custom_tool_call"].includes(item.type));
+    const hasCalls = [...states.values()].some(({ item }) => isClientToolCall(item));
     const endTurn = result.end_turn ?? !hasCalls;
     if (pendingPhase) {
       releasePhase(result.output?.[pendingPhase.index]?.phase ?? (endTurn ? "final_answer" : "commentary"));

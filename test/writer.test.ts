@@ -212,6 +212,23 @@ test("tools retain their position and hold the complete following suffix until s
   }
 });
 
+test("native tool search holds the suffix only for client execution", () => {
+  const events: any[] = [];
+  const writer = new ResponseWriter(undefined, { model: "test", onEvent: event => events.push(event) });
+  writer.useNativeResponses();
+  writer.start();
+  const item = { type: "tool_search_call", execution: "server", status: "incomplete" };
+  const hosted = { type: "response.output_item.done", output_index: 0, item };
+  writer.nativeEvent(hosted);
+  writer.nativeEvent({ type: "response.output_item.done", output_index: 1, item: { ...item, execution: "client" } });
+  writer.nativeEvent({ type: "response.output_item.done", output_index: 2, item: { type: "message" } });
+  assert.deepEqual(events, [hosted]);
+  assert.equal(writer.toolCallCount, 0);
+  writer.nativeIncomplete({ status: "incomplete" });
+  assert.deepEqual(writer.outputItems, [item]);
+  assert.deepEqual(events.map(event => event.type), ["response.output_item.done", "response.incomplete"]);
+});
+
 test("native failures keep terminal envelopes and discard held output events", () => {
   for (const kind of ["failed", "incomplete"]) {
     const events: any[] = [];

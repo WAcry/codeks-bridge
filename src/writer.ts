@@ -36,6 +36,12 @@ export interface CustomToolCallItem {
   namespace?: string;
 }
 
+/** These output items can trigger client dispatch as soon as their done event arrives. */
+export function isClientToolCall(item: Record<string, unknown> | undefined): boolean {
+  return item?.type === "function_call" || item?.type === "custom_tool_call" ||
+    (item?.type === "tool_search_call" && item.execution === "client");
+}
+
 type Phase = "commentary" | "partial_answer" | "final_answer";
 
 interface OpenMessage {
@@ -206,7 +212,7 @@ export class ResponseWriter {
       return;
     }
     if (["response.output_item.added", "response.output_item.done"].includes(event.type)) {
-      if (["function_call", "custom_tool_call"].includes(event.item?.type)) this.holdSuffix();
+      if (isClientToolCall(event.item)) this.holdSuffix();
       if (event.type === "response.output_item.done") this.output.push(event.item);
       this.nextOutputIndex = Math.max(this.nextOutputIndex, Number(event.output_index ?? 0) + 1);
     }
@@ -427,8 +433,7 @@ export class ResponseWriter {
   }
 
   get toolCallCount(): number {
-    return this.output.slice(0, this.suffix ? this.suffixOutputStart : undefined)
-      .filter((item: any) => ["function_call", "custom_tool_call"].includes(item.type)).length;
+    return this.outputItems.slice(0, this.suffix ? this.suffixOutputStart : undefined).filter(isClientToolCall).length;
   }
 
   /** Emits a complete item as-is (added and done together). */

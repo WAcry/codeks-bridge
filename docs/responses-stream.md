@@ -22,6 +22,8 @@ GPT 保留原生事件、response ID、时间、usage 分项和额外元数据�
 
 从第一个工具调用开始，writer 缓存它和此后的全部输出，整个响应成功后按原顺序释放。此前的文字仍可流式显示；之后的文字和 reasoning 会延迟。这样既不提前执行工具，也不会把原本穿插在文字之间的调用挪到末尾。失败时丢弃整个未交付后缀，keepalive 不受缓冲影响。
 
+原生 Responses 的函数、自定义工具和客户端执行的 `tool_search_call` 受同一保护。即使整轮成功，bridge 也分别检查 `response.output_item.done` 和 `response.completed.output` 中的工具状态，接受 `completed`、省略或空值。其他显式状态或同一输出位置重复报告工具完成时，丢弃待交付的整批调用并返回不可重试的 `invalid_prompt`。进行中的 `added` 事件可以带 `in_progress`。原生失败和未完成终态仍保留诊断。
+
 GPT 消息优先保留原生 `phase`，包括 `partial_answer`。缺省时，后面还有输出或工具调用的文字为 `commentary`；最后一条文字在 `end_turn: false` 时也为 `commentary`，其他情况为 `final_answer`。没有工具调用不等于当前 turn 已结束。
 
 GPT 同一 reasoning item 内的摘要保留各段 `summary_index`，对应的 part、text delta/done 与最终 `item.summary` 结构一致。Claude 和 DeepSeek 没有这种分段协议时，继续使用单段摘要；不同 reasoning item 各自从索引 0 开始。
@@ -67,6 +69,7 @@ HTTP 失败发生在建立下游流之前，响应体使用顶层 `error`，Retr
 | 速率限制 | `rate_limit_exceeded` |
 | 容量不足 | `server_is_overloaded` |
 | 无效输入、鉴权或权限错误 | `invalid_prompt` |
+| Claude 输出以 `schema_enforcement_failed` 终止 | `invalid_prompt`，保留原生终止原因，避免客户端自动重放 |
 | 断流、传输等其他失败 | `stream_error` 或 `upstream_error` |
 
 原始错误体保留厂商 code/type 和其他诊断。这个转换表只适用于非 Responses 上游，不用于改写 GPT 原生错误。网络错误保留可用的原因链。API key 连接缺少凭据、凭据命令失败、输出为空或多行均返回 HTTP 400 + `invalid_prompt`，保持原本的终止语义；命令的 stdout/stderr 不外传。ChatGPT 文件登录缺失或失效返回 HTTP 401 + `invalid_api_key`，并提示重新登录。
